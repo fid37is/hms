@@ -84,14 +84,52 @@ function Icon({ d, size = 20 }) {
 }
 
 /* ─── Pricing ───────────────────────────────────────────────── */
-const PRICES = {
-  NGN: { symbol: '₦', monthly: 60000, annual: 600000, locale: 'en-NG' },
-  USD: { symbol: '$', monthly: 29, annual: 279, locale: 'en-US' },
-  GBP: { symbol: '£', monthly: 23, annual: 220, locale: 'en-GB' },
-  EUR: { symbol: '€', monthly: 27, annual: 259, locale: 'en-DE' },
-  GHS: { symbol: '₵', monthly: 450, annual: 4320, locale: 'en-GH' },
-  KES: { symbol: 'KSh', monthly: 3800, annual: 36500, locale: 'en-KE' },
-};
+
+/* ─── Pricing ───────────────────────────────────────────────── */
+const BASE_NGN = { monthly: 90000, annual: 960000 };
+const CAPS = { USD: 49, GBP: 39, EUR: 45, GHS: 599, KES: 6500 };
+
+
+const SYMBOLS = { NGN: '₦', USD: '$', GBP: '£', EUR: '€', GHS: '₵', KES: 'KSh' };
+const LOCALES = { NGN: 'en-NG', USD: 'en-US', GBP: 'en-GB', EUR: 'en-DE', GHS: 'en-GH', KES: 'en-KE' };
+const COUNTRY_CURRENCY = { NG: 'NGN', US: 'USD', GB: 'GBP', DE: 'EUR', FR: 'EUR', GH: 'GHS', KE: 'KES' };
+
+function usePricing() {
+  const [prices, setPrices] = useState(null);
+  const [currency, setCurrency] = useState('NGN');
+
+  useEffect(() => {
+    const detect = async () => {
+      try {
+        const geo = await fetch('https://ipapi.co/json/').then(r => r.json());
+        const cur = COUNTRY_CURRENCY[geo.country_code] || 'USD';
+        setCurrency(cur);
+
+        if (cur === 'NGN') {
+          setPrices({ ...BASE_NGN, symbol: '₦', locale: 'en-NG' });
+          return;
+        }
+
+        const fx = await fetch('https://api.exchangerate-api.com/v4/latest/NGN').then(r => r.json());
+        const rate = fx.rates?.[cur];
+        if (!rate) throw new Error('Rate not found');
+
+        setPrices({
+          monthly: Math.min(Math.round(BASE_NGN.monthly * rate), CAPS[cur]),
+          annual: Math.min(Math.round(BASE_NGN.annual * rate), CAPS[cur] * 10),
+          symbol: SYMBOLS[cur] || cur,
+          locale: LOCALES[cur] || 'en-US',
+        });
+      } catch {
+        // Fallback if API fails
+        setPrices({ monthly: 64, annual: 683, symbol: '$', locale: 'en-US' });
+      }
+    };
+    detect();
+  }, []);
+
+  return { prices, currency };
+}
 
 function useCurrency() {
   const [currency, setCurrency] = useState('USD');
@@ -114,8 +152,14 @@ function fmt(amount, locale) {
 
 function PricingSection() {
   const [annual, setAnnual] = useState(false);
-  const currency = useCurrency();
-  const p = PRICES[currency];
+  const { prices: p, currency } = usePricing();
+
+  if (!p) return (
+    <div id="pricing" style={{ background: 'var(--bg-page)', padding: '96px 0', borderTop: '1px solid var(--border-soft)', display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 400 }}>
+      <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>Loading pricing…</div>
+    </div>
+  );
+
   const monthlyDisplay = annual ? Math.round(p.annual / 12) : p.monthly;
   const saving = p.monthly * 12 - p.annual;
 
