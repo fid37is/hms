@@ -51,6 +51,16 @@ export const createReservation = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+export const createBackdatedReservation = async (req, res, next) => {
+  try {
+    if (req.body.discount_type && Number(req.body.discount_value) > 0 && !canDiscount(req.user))
+      return sendForbidden(res, 'You do not have permission to apply discounts. Required: billing:discount');
+    const data = await reservationService.createBackdatedReservation(req.orgId, req.body, req.user.sub);
+    return sendCreated(res, data, data.backdated === 'completed'
+      ? 'Past stay recorded.' : 'Back-dated stay recorded and guest checked in.');
+  } catch (err) { next(err); }
+};
+
 export const updateReservation = async (req, res, next) => {
   try {
     const data = await reservationService.updateReservation(req.orgId, req.params.id, req.body);

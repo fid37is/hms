@@ -4,6 +4,8 @@ import * as guestApi from '../../../lib/api/guestApi';
 import * as resApi   from '../../../lib/api/reservationApi';
 import RoomPicker    from '../../reservations/components/RoomPicker';
 import DiscountFields from '../../reservations/components/DiscountFields';
+import BackdateNotice from '../../reservations/components/BackdateNotice';
+import { classifyStay } from '../../../utils/backdate';
 import { effectiveRate, discountFromForm, discountPayload, NO_DISCOUNT } from '../../../utils/pricing';
 import { formatCurrency } from '../../../utils/format';
 import toast from 'react-hot-toast';
@@ -97,6 +99,9 @@ export default function GuestForm({ guest, onSuccess, onClose }) {
     notes:         guest?.notes         ?? '',
   }));
 
+  // New guests: step 1 = personal info, step 2 = room & stay. Editing is one step.
+  const [step, setStep] = useState(1);
+
   // ── Walk-in stay (new guests only) ──────────────────────────────────────
   const [assignRoom, setAssignRoom] = useState(true);
   const [stay, setStay] = useState(() => ({
@@ -107,6 +112,7 @@ export default function GuestForm({ guest, onSuccess, onClose }) {
   const [ratePlan,   setRatePlan]   = useState(null);   // null = standard rate
   const [discount,   setDiscount]   = useState({ ...NO_DISCOUNT });
   const [checkInNow, setCheckInNow] = useState(false);
+  const [past, setPast] = useState({ paid: '', method: 'cash' });   // back-dated payment
   const createdGuestId = useRef(null);                    // survives a failed booking so retry doesn't duplicate the guest
 
   const set      = (e) => setForm(p => ({ ...p, [e.target.name]: e.target.value }));
@@ -120,10 +126,12 @@ export default function GuestForm({ guest, onSuccess, onClose }) {
   const discountAmount = discountFromForm(gross, discount);
   const total          = gross - discountAmount;
   const missingReason  = discountAmount > 0 && !discount.reason.trim();
+  const kind          = classifyStay(stay.check_in_date, stay.check_out_date);
+  const backdated     = kind === 'in_house' || kind === 'completed';
   const canCheckInNow = stay.check_in_date === todayStr();
 
   const save = useMutation({
-    mutationFn: async () => {
+    mutationFn: async ({ skipRoom = false } = {}) => {
       if (isEdit) {
         await guestApi.updateGuest(guest.id, cleanGuestPayload(form));
         return { type: 'edit' };
@@ -135,10 +143,29 @@ export default function GuestForm({ guest, onSuccess, onClose }) {
         createdGuestId.current = res.data.data.id;
       }
 
-      if (!assignRoom) return { type: 'guest' };
+      if (!assignRoom || skipRoom) return { type: 'guest' };
 
       // 2) reservation with the chosen room
       try {
+        // Past check-in date → record as history / in-house (migrating an existing hotel)
+        if (backdated) {
+          const r = await resApi.createBackdated({
+            guest_id:       createdGuestId.current,
+            room_id:        room.id,
+            check_in_date:  stay.check_in_date,
+            check_out_date: stay.check_out_date,
+            adults:         Number(stay.adults)   || 1,
+            children:       Number(stay.children) || 0,
+            rate_per_night: rate,
+            booking_source: 'walk_in',
+            paid_amount:    Math.round((Number(past.paid) || 0) * 100),
+            payment_method: past.method,
+            ...(ratePlan ? { rate_plan_id: ratePlan.id } : {}),
+            ...discountPayload(discount),
+          });
+          return { type: 'backdated', kind, room: room.number, data: r.data.data };
+        }
+
         const resv = await resApi.createReservation({
           guest_id:       createdGuestId.current,
           room_id:        room.id,
@@ -167,6 +194,9 @@ export default function GuestForm({ guest, onSuccess, onClose }) {
       toast.success(
         r.type === 'edit'       ? 'Guest updated' :
         r.type === 'guest'      ? 'Guest added' :
+        r.type === 'backdated'  ? (r.kind === 'completed'
+                                    ? `Guest added — past stay in Room ${r.room} recorded`
+                                    : `Guest added and checked in to Room ${r.room} (back-dated)`) :
         r.type === 'checked_in' ? `Guest added and checked in to Room ${r.room}` :
                                   `Guest added — Room ${r.room} reserved`
       );
@@ -185,9 +215,35 @@ export default function GuestForm({ guest, onSuccess, onClose }) {
   const needsRoom = !isEdit && assignRoom;
   const submitDisabled = save.isPending || (needsRoom && (!room || nights < 1 || missingReason));
 
-  return (
-    <form onSubmit={e => { e.preventDefault(); save.mutate(); }}>
+  const onSubmit = (e) => {
+    e.preventDefault();
+    if (!isEdit && step === 1) { setStep(2); return; }   // browser already validated step 1
+    save.mutate({});
+  };
 
+  return (
+    <form onSubmit={onSubmit}>
+
+      {/* ── Step indicator (new guests) ─────────────────────── */}
+      {!isEdit && (
+        <ol style={{ display: 'flex', gap: 8, listStyle: 'none', margin: '0 0 24px', padding: 0 }}>
+          {['Personal info', 'Room & stay'].map((label, i) => {
+            const n = i + 1; const active = step === n; const done = step > n;
+            return (
+              <li key={label} style={{ flex: 1 }}>
+                <div style={{ height: 3, borderRadius: 2, marginBottom: 8,
+                  backgroundColor: active || done ? 'var(--brand)' : 'var(--border-soft)' }} />
+                <span style={{ fontSize: 12, fontWeight: active ? 600 : 500,
+                  color: active ? 'var(--text-base)' : 'var(--text-muted)' }}>
+                  {n}. {label}
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+
+      {(isEdit || step === 1) && (<>
       {/* ── Personal Info ─────────────────────────────────────── */}
       <Section title="Personal Info">
         <Field label="Full Name *" htmlFor="gf-name">
@@ -260,9 +316,14 @@ export default function GuestForm({ guest, onSuccess, onClose }) {
         </Field>
       </Section>
 
+      </>)}
+
       {/* ── Walk-in stay (new guests only) ───────────────────── */}
-      {!isEdit && (
+      {!isEdit && step === 2 && (
         <Section title="Room & Stay">
+          <p className="text-sm" style={{ color: 'var(--text-sub)', margin: 0 }}>
+            Booking for <strong style={{ color: 'var(--text-base)' }}>{form.full_name || 'this guest'}</strong>
+          </p>
           <label className="flex items-center gap-2 text-sm cursor-pointer" style={{ color: 'var(--text-base)' }}>
             <input type="checkbox" checked={assignRoom}
               onChange={e => setAssignRoom(e.target.checked)} />
@@ -274,7 +335,7 @@ export default function GuestForm({ guest, onSuccess, onClose }) {
               <Row>
                 <Field label="Check-in *" htmlFor="gf-cin">
                   <input id="gf-cin" name="check_in_date" type="date" className="input" required
-                    min={todayStr()} value={stay.check_in_date}
+                    value={stay.check_in_date}
                     onChange={e => {
                       setStayF(e);
                       if (stay.check_out_date <= e.target.value) {
@@ -328,7 +389,11 @@ export default function GuestForm({ guest, onSuccess, onClose }) {
                 </div>
               )}
 
-              {canCheckInNow && (
+              {backdated && room && gross > 0 && (
+                <BackdateNotice kind={kind} net={total} value={past} onChange={setPast} />
+              )}
+
+              {canCheckInNow && !backdated && (
                 <label className="flex items-start gap-2 text-sm cursor-pointer" style={{ color: 'var(--text-base)' }}>
                   <input type="checkbox" className="mt-1" checked={checkInNow}
                     onChange={e => setCheckInNow(e.target.checked)} />
@@ -346,16 +411,35 @@ export default function GuestForm({ guest, onSuccess, onClose }) {
       )}
 
       {/* ── Actions ──────────────────────────────────────────── */}
-      <div className="flex justify-end gap-2 pt-2">
-        {onClose && (
-          <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button>
+      <div className="flex justify-end gap-2 pt-2 flex-wrap">
+        {!isEdit && step === 2 ? (
+          <button type="button" className="btn-secondary" onClick={() => setStep(1)}>← Back</button>
+        ) : (
+          onClose && <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button>
         )}
-        <button type="submit" disabled={submitDisabled} className="btn-primary">
-          {save.isPending ? 'Saving…'
-            : isEdit ? 'Save Changes'
-            : assignRoom ? (checkInNow && canCheckInNow ? 'Add Guest & Check In' : 'Add Guest & Reserve Room')
-            : 'Add Guest'}
-        </button>
+
+        {!isEdit && step === 1 && (
+          <>
+            <button type="button" className="btn-secondary" disabled={save.isPending}
+              onClick={() => {
+                if (!form.full_name.trim()) { document.getElementById('gf-name')?.reportValidity(); return; }
+                save.mutate({ skipRoom: true });
+              }}>
+              Save without room
+            </button>
+            <button type="submit" className="btn-primary">Next: Room &amp; Stay →</button>
+          </>
+        )}
+
+        {(isEdit || step === 2) && (
+          <button type="submit" disabled={submitDisabled} className="btn-primary">
+            {save.isPending ? 'Saving…'
+              : isEdit ? 'Save Changes'
+              : assignRoom ? (backdated ? (kind === 'completed' ? 'Add Guest & Record Past Stay' : 'Add Guest & Check In')
+                                        : checkInNow && canCheckInNow ? 'Add Guest & Check In' : 'Add Guest & Reserve Room')
+              : 'Add Guest'}
+          </button>
+        )}
       </div>
     </form>
   );

@@ -61,3 +61,11 @@ export const applyDiscountSchema = Joi.object({
   discount_value: Joi.number().min(0).when('discount_type', { is: 'none', then: Joi.optional(), otherwise: Joi.required() }),
   reason:         Joi.string().trim().max(300).optional().allow('', null),
 });
+
+// Back-dated entry (migrating an existing hotel): a stay whose check-in is in the past.
+// Same fields as a normal reservation, plus what has already been paid.
+export const backdatedReservationSchema = createReservationSchema.keys({
+  room_id:        Joi.string().uuid().required(),
+  paid_amount:    Joi.number().integer().min(0).default(0),          // kobo already received
+  payment_method: Joi.string().valid('cash', 'card', 'bank_transfer', 'mobile_money', 'other').default('cash'),
+});

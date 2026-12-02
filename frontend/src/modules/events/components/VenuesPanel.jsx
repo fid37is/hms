@@ -1,4 +1,4 @@
-import SlidePanel, { PANEL_WIDTH } from '../../../components/shared/SlidePanel';
+import SlidePanel from '../../../components/shared/SlidePanel';
 // src/modules/events/components/VenuesPanel.jsx
 import { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -190,7 +190,6 @@ export default function VenuesPanel({ panel, setPanel }) {
       {/* Left: venue cards */}
       <div style={{
         flex: 1, minWidth: 0,
-        marginRight: panelOpen && !isMobile ? PANEL_WIDTH + 16 : 0,
         transition: 'margin-right 280ms cubic-bezier(0.4,0,0.2,1)',
       }}>
         <div className="space-y-4">

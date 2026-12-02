@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import SlidePanel, { PANEL_WIDTH } from '../../../components/shared/SlidePanel';
+import SlidePanel from '../../../components/shared/SlidePanel';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   ShieldCheck, ShieldOff, Trash2, Search, UserCheck,
@@ -408,7 +408,6 @@ export default function UserManagement() {
       <div style={{
         flex: 1,
         minWidth: 0,
-        marginRight: panelOpen && !isMobile ? PANEL_WIDTH + 16 : 0,
         transition: 'margin-right 280ms cubic-bezier(0.4, 0, 0.2, 1)',
       }}>
         <div className="space-y-4">
