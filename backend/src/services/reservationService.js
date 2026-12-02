@@ -165,6 +165,9 @@
     // Rate plan: when chosen, the plan's rate is authoritative (never trust a client-sent rate)
     const ratePlan = await resolveRatePlan(orgId, resolvedRoomTypeId, payload.rate_plan_id);
     if (ratePlan) rate_per_night = ratePlan.base_rate;
+    // A rate plan's price already is the discount: no extra discount on top of it
+    if (ratePlan && payload.discount_type && Number(payload.discount_value) > 0)
+      throw new AppError('Discounts cannot be applied to a rate-plan booking. Use the standard rate to apply one.', 422);
 
     // Optional discount (permission is enforced in the controller)
     const discountType  = payload.discount_type  || null;
@@ -777,6 +780,9 @@
 
     if (![RESERVATION_STATUS.CONFIRMED, RESERVATION_STATUS.CHECKED_IN].includes(reservation.status))
       throw new AppError('Discounts can only be changed on confirmed or in-house reservations.', 409);
+    // Rate-plan bookings carry their discount in the rate itself (an older manual discount can still be removed)
+    if (reservation.rate_plan_id && !reservation.discount_type && discount_type !== 'none')
+      throw new AppError('Discounts cannot be applied to a rate-plan booking.', 409);
     // Open stay (started with no check-out date): the discount is agreed per night and can be set or
     // changed at any time, before arrival or mid-stay. Each night stays charged at the full rate on the
     // folio, with the discount posted as its own line, so the real price is visible every day.

@@ -226,8 +226,12 @@ export default function CheckInForm({ reservation: res, onSuccess, onClose }) {
         </div>
       )}
 
-      {/* Discount — adjust the price for this guest before collecting payment */}
-      {(canDiscount || discountAmount > 0) && (
+      {/* Discount — adjust the price for this guest before collecting payment.
+          A rate-plan booking already carries its discount, so none can be added. */}
+      {res.rate_plan_id && !res.discount_type && (
+        <DiscountFields ratePlan={{ name: res.rate_plan_name || 'Rate plan' }} />
+      )}
+      {!(res.rate_plan_id && !res.discount_type) && (canDiscount || discountAmount > 0) && (
         <div className="space-y-2">
           <DiscountFields gross={isOpen ? res.rate_per_night : grossDue} perNight={isOpen}
             value={discount} onChange={setDiscount} locked={!canDiscount} />

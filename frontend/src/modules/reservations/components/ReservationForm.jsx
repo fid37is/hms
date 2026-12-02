@@ -140,9 +140,11 @@ export default function ReservationForm({ onSuccess, onClose, groupWith = null }
   const gross          = rate * Math.max(nights, 0);
   // An open stay (no check-out date) has no total: its discount is per night
   const openStay       = !!form.check_in_date && !form.check_out_date;
-  const discountAmount = discountFromForm(openStay ? rate : gross, discount);
+  // A rate plan's price already is the discount: no extra discount on top of it
+  const discountAmount = ratePlan ? 0 : discountFromForm(openStay ? rate : gross, discount);
   const net            = gross - (openStay ? 0 : discountAmount);
   const maxOcc         = room?.room_types?.max_occupancy;
+  const standardRate   = room?.room_types?.base_rate || 0;
   const missingReason  = discountAmount > 0 && !discount.reason.trim();
   const kind           = classifyStay(form.check_in_date, form.check_out_date);
   const backdated      = kind === 'in_house' || kind === 'completed';
@@ -175,7 +177,7 @@ export default function ReservationForm({ onSuccess, onClose, groupWith = null }
         rate_per_night:   rate,
         ...(ratePlan ? { rate_plan_id: ratePlan.id } : {}),
         ...(groupWith ? { group_with: groupWith.id } : {}),
-        ...discountPayload(discount),
+        ...(ratePlan ? {} : discountPayload(discount)),
       });
     }} className="flex flex-col gap-5">
 
@@ -235,7 +237,8 @@ export default function ReservationForm({ onSuccess, onClose, groupWith = null }
         checkIn={form.check_in_date} checkOut={form.check_out_date}
         typeId={typeId} onTypeChange={setTypeId}
         roomId={room?.id || ''} onRoomChange={(id, r) => setRoom(r)}
-        ratePlan={ratePlan} onRatePlanChange={setRatePlan}
+        ratePlan={ratePlan}
+        onRatePlanChange={p => { setRatePlan(p); if (p) setDiscount({ ...NO_DISCOUNT }); }}
       />
 
       {/* Guests */}
@@ -261,9 +264,10 @@ export default function ReservationForm({ onSuccess, onClose, groupWith = null }
         </select>
       </div>
 
-      {/* Discount (needs billing:discount) */}
+      {/* Discount: locked to the rate plan's saving when a plan is chosen, otherwise needs billing:discount */}
       {!noCharge && room && (gross > 0 || (openStay && rate > 0)) && (
-        <DiscountFields gross={openStay ? rate : gross} perNight={openStay} value={discount} onChange={setDiscount} />
+        <DiscountFields gross={openStay ? rate : gross} perNight={openStay} value={discount} onChange={setDiscount}
+          ratePlan={ratePlan} standardRate={standardRate} planRate={rate} />
       )}
 
       {backdated && room && gross > 0 && (

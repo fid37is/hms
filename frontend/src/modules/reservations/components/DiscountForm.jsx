@@ -36,6 +36,29 @@ export default function DiscountForm({ reservation: res, onSuccess, onClose }) {
     onError:   (e) => toast.error(e.response?.data?.message || 'Failed to update discount'),
   });
 
+  // Booked on a rate plan (and no earlier discount): its price already is the discount
+  if (res.rate_plan_id && !res.discount_type) {
+    return (
+      <div className="flex flex-col gap-5" style={{ paddingTop: 12 }}>
+        <div className="rounded-lg p-4 space-y-2" style={{ backgroundColor: 'var(--bg-subtle)' }}>
+          {[
+            ['Guest', res.guests?.full_name],
+            ['Rate',  `${formatCurrency(res.rate_per_night)}/night · ${res.rate_plan_name || 'Rate plan'}`],
+          ].map(([label, value]) => (
+            <div key={label} className="flex justify-between text-sm gap-4">
+              <span style={{ color: 'var(--text-muted)' }}>{label}</span>
+              <span className="font-medium text-right" style={{ color: 'var(--text-base)' }}>{value}</span>
+            </div>
+          ))}
+        </div>
+        <DiscountFields ratePlan={{ name: res.rate_plan_name || 'Rate plan' }} />
+        <div className="flex justify-end">
+          <button type="button" onClick={onClose} className="btn-secondary">Close</button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <form onSubmit={e => { e.preventDefault(); save.mutate(); }}
       className="flex flex-col gap-5" style={{ paddingTop: 12 }}>

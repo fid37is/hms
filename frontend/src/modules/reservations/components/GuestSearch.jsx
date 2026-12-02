@@ -39,6 +39,25 @@ export default function GuestSearch({ selected, onSelect }) {
     setNewGuest(prev => ({ ...prev, [name]: value }));
   };
 
+  // "+ New": open / close the new-guest form (prefilled with whatever was typed in the search)
+  const toggleNew = () => {
+    if (!creating) setNewGuest({ full_name: q.trim(), phone: '', email: '' });
+    setCreating(c => !c);
+    setOpen(false);
+  };
+
+  const submitNew = () => {
+    if (!newGuest.full_name.trim()) {
+      toast.error('Full name is required');
+      return;
+    }
+    create.mutate({
+      full_name: newGuest.full_name.trim(),
+      ...(newGuest.phone.trim() ? { phone: newGuest.phone.trim() } : {}),
+      ...(newGuest.email.trim() ? { email: newGuest.email.trim() } : {}),
+    });
+  };
+
   if (selected) return (
     <div className="flex items-center justify-between px-3 py-2 rounded-md border"
       style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-soft)' }}>
@@ -55,28 +74,28 @@ export default function GuestSearch({ selected, onSelect }) {
   );
 
   return (
-    <div className="relative" ref={ref}>
-      <div className="relative">
-        <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2"
-          style={{ color: 'var(--text-muted)' }} />
-        <input
-          className="input pl-8"
-          placeholder="Search by name or phone…"
-          value={q}
-          onChange={e => { setQ(e.target.value); setOpen(true); }}
-          onFocus={() => setOpen(true)}
-        />
-      </div>
+    <div ref={ref} className="flex flex-col gap-3">
 
-      {open && (q.length >= 2 || creating) && (
-        <div className="absolute z-20 w-full mt-1 rounded-lg border overflow-hidden"
-          style={{
-            backgroundColor: 'var(--bg-surface)',
-            borderColor:     'var(--border-soft)',
-            boxShadow:       'var(--shadow-md)',
-          }}>
-          {!creating ? (
-            <>
+      {/* Search + standalone "+ New" */}
+      <div className="flex items-stretch gap-2">
+        <div className="relative flex-1 min-w-0">
+          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2"
+            style={{ color: 'var(--text-muted)' }} />
+          <input
+            className="input pl-8"
+            placeholder="Search by name or phone…"
+            value={q}
+            onChange={e => { setQ(e.target.value); setOpen(true); }}
+            onFocus={() => setOpen(true)}
+          />
+
+          {open && !creating && q.length >= 2 && (
+            <div className="absolute z-20 w-full mt-1 rounded-lg border overflow-hidden"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor:     'var(--border-soft)',
+                boxShadow:       'var(--shadow-md)',
+              }}>
               {(data || []).map(g => (
                 <button type="button" key={g.id}
                   onClick={() => { onSelect(g); setOpen(false); setQ(''); }}
@@ -93,53 +112,56 @@ export default function GuestSearch({ selected, onSelect }) {
                   </div>
                 </button>
               ))}
-              {!data?.length && q.length >= 2 && (
-                <p className="px-3 py-2.5 text-sm" style={{ color: 'var(--text-muted)' }}>No guests found</p>
+              {!data?.length && (
+                <p className="px-3 py-2.5 text-sm" style={{ color: 'var(--text-muted)' }}>
+                  No guests found — use + New to add them
+                </p>
               )}
-              <div style={{ borderTop: '1px solid var(--border-soft)' }}>
-                <button type="button"
-                  onClick={() => { setCreating(true); setNewGuest({ full_name: q, phone: '', email: '' }); }}
-                  className="w-full flex items-center gap-2 px-3 py-2.5 text-sm transition-colors"
-                  style={{ color: 'var(--brand)' }}
-                  onMouseEnter={e => e.currentTarget.style.backgroundColor = 'var(--bg-subtle)'}
-                  onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
-                  <Plus size={14} /> Create new guest
-                </button>
-              </div>
-            </>
-          ) : (
-            <div className="p-3 space-y-3">
-              <p className="text-xs font-semibold uppercase tracking-wider"
-                style={{ color: 'var(--text-muted)' }}>New Guest</p>
-
-              <div className="form-group">
-                <label className="label" htmlFor="gs-full_name">Full Name *</label>
-                <input id="gs-full_name" name="full_name" className="input" required
-                  value={newGuest.full_name} onChange={handleGuestChange} />
-              </div>
-
-              <div className="form-group">
-                <label className="label" htmlFor="gs-phone">Phone *</label>
-                <input id="gs-phone" name="phone" type="tel" className="input" required
-                  value={newGuest.phone} onChange={handleGuestChange} />
-              </div>
-
-              <div className="form-group">
-                <label className="label" htmlFor="gs-email">Email</label>
-                <input id="gs-email" name="email" type="email" className="input"
-                  value={newGuest.email} onChange={handleGuestChange} />
-              </div>
-
-              <div className="flex gap-2">
-                <button type="button" onClick={() => create.mutate(newGuest)}
-                  disabled={create.isPending} className="btn-primary text-xs px-3 py-1.5">
-                  {create.isPending ? 'Saving…' : 'Create Guest'}
-                </button>
-                <button type="button" onClick={() => setCreating(false)}
-                  className="btn-ghost text-xs px-3 py-1.5">Cancel</button>
-              </div>
             </div>
           )}
+        </div>
+
+        <button type="button" onClick={toggleNew} aria-expanded={creating}
+          className={creating ? 'btn-primary' : 'btn-secondary'}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0, whiteSpace: 'nowrap' }}>
+          <Plus size={14} /> New
+        </button>
+      </div>
+
+      {/* New guest form — opens right under the row, no search needed first */}
+      {creating && (
+        <div className="p-3 space-y-3 rounded-lg border"
+          style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-soft)' }}
+          onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); submitNew(); } }}>
+          <p className="text-xs font-semibold uppercase tracking-wider"
+            style={{ color: 'var(--text-muted)' }}>New Guest</p>
+
+          <div className="form-group" style={{ gap: 8 }}>
+            <label className="label" htmlFor="gs-full_name" style={{ margin: 0 }}>Full Name *</label>
+            <input id="gs-full_name" name="full_name" className="input" required autoFocus
+              value={newGuest.full_name} onChange={handleGuestChange} />
+          </div>
+
+          <div className="form-group" style={{ gap: 8 }}>
+            <label className="label" htmlFor="gs-phone" style={{ margin: 0 }}>Phone *</label>
+            <input id="gs-phone" name="phone" type="tel" className="input" required
+              value={newGuest.phone} onChange={handleGuestChange} />
+          </div>
+
+          <div className="form-group" style={{ gap: 8 }}>
+            <label className="label" htmlFor="gs-email" style={{ margin: 0 }}>Email</label>
+            <input id="gs-email" name="email" type="email" className="input"
+              value={newGuest.email} onChange={handleGuestChange} />
+          </div>
+
+          <div className="flex gap-2">
+            <button type="button" onClick={submitNew}
+              disabled={create.isPending} className="btn-primary text-xs px-3 py-1.5">
+              {create.isPending ? 'Saving…' : 'Create Guest'}
+            </button>
+            <button type="button" onClick={() => setCreating(false)}
+              className="btn-ghost text-xs px-3 py-1.5">Cancel</button>
+          </div>
         </div>
       )}
     </div>
