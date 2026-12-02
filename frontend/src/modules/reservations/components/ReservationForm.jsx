@@ -8,10 +8,64 @@ import BackdateNotice, { BackdateBanner } from './BackdateNotice';
 import { classifyStay, localToday } from '../../../utils/backdate';
 import { formatCurrency } from '../../../utils/format';
 import { effectiveRate, discountFromForm, discountPayload, NO_DISCOUNT } from '../../../utils/pricing';
+import { Info, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 // 'online' is deliberately absent: it is stamped by the public website booking flow only.
 const SOURCES = ['walk_in','phone','ota_booking_com','ota_expedia','corporate','referral'];
+
+// Next calendar day (local) as YYYY-MM-DD
+const addDay = (iso) => {
+  const [y, m, d] = iso.split('-').map(Number);
+  const t = new Date(y, m - 1, d + 1);
+  const z = (n) => String(n).padStart(2, '0');
+  return `${t.getFullYear()}-${z(t.getMonth() + 1)}-${z(t.getDate())}`;
+};
+
+// Small "i" icon that shows a hint on hover / focus / tap.
+//   align: 'right' opens leftward (icon near the right edge), 'left' opens rightward
+//   side:  'bottom' opens below the icon, 'top' opens above it
+function InfoTip({ text, align = 'right', side = 'bottom' }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span style={{ position: 'relative', display: 'inline-flex' }}
+      onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
+      <button type="button" aria-label={text}
+        onFocus={() => setOpen(true)} onBlur={() => setOpen(false)} onClick={() => setOpen(o => !o)}
+        style={{ display: 'inline-flex', padding: 0, border: 0, background: 'none', cursor: 'help', color: 'var(--text-muted)' }}>
+        <Info size={13} />
+      </button>
+      {open && (
+        <span role="tooltip" style={{
+          position: 'absolute', zIndex: 40, width: 220, maxWidth: '70vw',
+          ...(align === 'left' ? { left: 0 } : { right: 0 }),
+          ...(side === 'top' ? { bottom: 'calc(100% + 6px)' } : { top: 'calc(100% + 6px)' }),
+          padding: '8px 10px', borderRadius: 8, fontSize: 12, lineHeight: 1.4, fontWeight: 400,
+          textTransform: 'none', letterSpacing: 0, whiteSpace: 'normal',
+          background: 'var(--bg-surface)', color: 'var(--text-base)', border: '1px solid var(--border-base)',
+        }}>
+          {text}
+        </span>
+      )}
+    </span>
+  );
+}
+
+// Compact on/off switch
+function Switch({ id, checked, onChange }) {
+  return (
+    <button id={id} type="button" role="switch" aria-checked={checked} onClick={() => onChange(!checked)}
+      style={{
+        position: 'relative', width: 36, height: 20, flexShrink: 0, borderRadius: 999, border: 0, cursor: 'pointer',
+        backgroundColor: checked ? 'var(--brand)' : 'var(--border-base)', transition: 'background-color 150ms',
+      }}>
+      <span style={{
+        position: 'absolute', top: 2, left: checked ? 18 : 2, width: 16, height: 16, borderRadius: '50%',
+        backgroundColor: '#fff', transition: 'left 150ms',
+      }} />
+    </button>
+  );
+}
 
 // groupWith: an existing reservation of the same guest — this room is added to its booking group
 // (rooms in a group share one bill unless a room is set to pay separately).
@@ -21,8 +75,10 @@ export default function ReservationForm({ onSuccess, onClose, groupWith = null }
     const src   = groupWith?.check_in_date ? String(groupWith.check_in_date).slice(0, 10) : '';
     return {
       guest_id: groupWith?.guests?.id || '',
-      check_in_date:  groupWith ? (src > today ? src : today) : '',
-      check_out_date: groupWith?.check_out_date ? String(groupWith.check_out_date).slice(0, 10) : '',
+      check_in_date:  groupWith ? (src > today ? src : today) : today,
+      check_out_date: groupWith
+        ? (groupWith.check_out_date ? String(groupWith.check_out_date).slice(0, 10) : '')
+        : addDay(today),
       adults: '1', children: '0', booking_source: 'walk_in', special_requests: '',
     };
   });
@@ -33,6 +89,7 @@ export default function ReservationForm({ onSuccess, onClose, groupWith = null }
   const [discount, setDiscount] = useState({ ...NO_DISCOUNT });
   const [past, setPast] = useState({ paid: '', method: 'cash' });   // back-dated payment
   const [ownerNote, setOwnerNote] = useState('');                    // note for a no-charge (owner) stay
+  const [noCharge,  setNoCharge]  = useState(false);                // no-charge stay: room in use, nothing billed
   const qc = useQueryClient();
 
   const create = useMutation({
@@ -65,7 +122,14 @@ export default function ReservationForm({ onSuccess, onClose, groupWith = null }
   // is no longer available); the rate plan is per type so it can stay.
   const handleDateChange = (e) => {
     const { name, value } = e.target;
-    setForm(prev => ({ ...prev, [name]: value }));
+    setForm(prev => {
+      const next = { ...prev, [name]: value };
+      // moving check-in past an existing check-out pushes check-out to the next day
+      if (name === 'check_in_date' && value && next.check_out_date && next.check_out_date <= value) {
+        next.check_out_date = addDay(value);
+      }
+      return next;
+    });
   };
 
   const nights = form.check_in_date && form.check_out_date
@@ -86,6 +150,17 @@ export default function ReservationForm({ onSuccess, onClose, groupWith = null }
   return (
     <form onSubmit={e => {
       e.preventDefault();
+      if (noCharge) {
+        ownerUse.mutate({
+          guest_id:       form.guest_id,
+          room_id:        room.id,
+          check_out_date: form.check_out_date || null,
+          adults:         Number(form.adults),
+          children:       Number(form.children),
+          ...(ownerNote.trim() ? { notes: ownerNote.trim() } : {}),
+        });
+        return;
+      }
       create.mutate({
         backdated,
         ...(backdated ? { paid_amount: Math.round((Number(past.paid) || 0) * 100), payment_method: past.method } : {}),
@@ -130,12 +205,25 @@ export default function ReservationForm({ onSuccess, onClose, groupWith = null }
             value={form.check_in_date} onChange={handleDateChange} />
         </div>
         <div className="form-group" style={{ gap: 8 }}>
-          <label className="label" htmlFor="rf-cout" style={{ margin: 0 }}>Check-out Date</label>
-          <input id="rf-cout" name="check_out_date" type="date" className="input"
-            min={form.check_in_date || undefined} value={form.check_out_date} onChange={handleDateChange} />
-          <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-            Optional — leave blank if the guest has no set departure. Nights are charged daily until check-out.
-          </p>
+          <div className="flex items-center gap-1.5">
+            <label className="label" htmlFor="rf-cout" style={{ margin: 0 }}>Check-out Date</label>
+            <InfoTip text="Optional — leave blank if the guest has no set departure. Nights are charged daily until check-out." />
+          </div>
+          <div style={{ position: 'relative' }}>
+            <input id="rf-cout" name="check_out_date" type="date" className="input"
+              min={form.check_in_date || undefined} value={form.check_out_date} onChange={handleDateChange} />
+            {form.check_out_date && (
+              <button type="button" aria-label="Clear check-out date" title="Clear (no set departure)"
+                onClick={() => setForm(prev => ({ ...prev, check_out_date: '' }))}
+                style={{
+                  position: 'absolute', right: 34, top: '50%', transform: 'translateY(-50%)',
+                  display: 'inline-flex', padding: 2, border: 0, background: 'transparent',
+                  cursor: 'pointer', color: 'var(--text-muted)',
+                }}>
+                <X size={14} />
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -174,7 +262,7 @@ export default function ReservationForm({ onSuccess, onClose, groupWith = null }
       </div>
 
       {/* Discount (needs billing:discount) */}
-      {room && (gross > 0 || (openStay && rate > 0)) && (
+      {!noCharge && room && (gross > 0 || (openStay && rate > 0)) && (
         <DiscountFields gross={openStay ? rate : gross} perNight={openStay} value={discount} onChange={setDiscount} />
       )}
 
@@ -190,7 +278,7 @@ export default function ReservationForm({ onSuccess, onClose, groupWith = null }
       </div>
 
       {/* Total estimate */}
-      {gross > 0 && (
+      {!noCharge && gross > 0 && (
         <div className="rounded-lg px-4 py-3" style={{ backgroundColor: 'var(--brand-subtle)' }}>
           <div className="flex items-center justify-between">
             <div>
@@ -209,7 +297,7 @@ export default function ReservationForm({ onSuccess, onClose, groupWith = null }
       )}
 
       {/* Open stay: no check-out date, so show the nightly rate instead of a total */}
-      {room && form.check_in_date && !form.check_out_date && rate > 0 && (
+      {!noCharge && room && form.check_in_date && !form.check_out_date && rate > 0 && (
         <div className="rounded-lg px-4 py-3" style={{ backgroundColor: 'var(--brand-subtle)' }}>
           <p className="text-sm font-medium" style={{ color: 'var(--brand)' }}>
             {room?.room_types?.name} · Room {room?.number}
@@ -222,49 +310,41 @@ export default function ReservationForm({ onSuccess, onClose, groupWith = null }
         </div>
       )}
 
-      {/* Owner is not paying for this room: block it out as in use instead of reserving it */}
+      {/* No-charge stay (e.g. owner's guest): room marked in use today, nothing billed */}
       {!groupWith && (
-      <div className="rounded-lg px-4 py-3 flex flex-col gap-3" style={{ border: '1px dashed var(--border-base)' }}>
-        <div>
-          <p className="text-sm font-medium" style={{ color: 'var(--text-base)' }}>Owner covering this room?</p>
-          <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-            If the owner is paying, use Create Reservation. If not, mark the room in use instead: the guest is
-            checked in now, nothing is billed, and the room stays blocked out until you check them out.
-          </p>
-        </div>
-        <input type="text" className="input" maxLength={500} aria-label="Note for no-charge stay"
-          placeholder="Note (optional) — e.g. Owner's friend"
-          value={ownerNote} onChange={e => setOwnerNote(e.target.value)} />
-        <div className="flex items-center gap-3 flex-wrap">
-          <button type="button" className="btn-secondary text-xs"
-            disabled={ownerUse.isPending || !form.guest_id || !room || form.check_in_date !== localToday()}
-            onClick={() => ownerUse.mutate({
-              guest_id:       form.guest_id,
-              room_id:        room.id,
-              check_out_date: form.check_out_date || null,
-              adults:         Number(form.adults),
-              children:       Number(form.children),
-              ...(ownerNote.trim() ? { notes: ownerNote.trim() } : {}),
-            })}>
-            {ownerUse.isPending ? 'Saving…' : 'Mark room in use (no charge)'}
-          </button>
-          {form.check_in_date && form.check_in_date !== localToday() && (
-            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
-              No-charge use starts today — set check-in to today.
-            </span>
+        <div className="flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-1.5">
+              <label htmlFor="rf-nocharge" className="text-sm font-medium cursor-pointer" style={{ color: 'var(--text-base)' }}>
+                No charge
+              </label>
+              <InfoTip align="left" side="top" text="Marks the room in use today with nothing billed (e.g. the owner's guest). The room stays blocked until check-out." />
+            </div>
+            <Switch id="rf-nocharge" checked={noCharge} onChange={setNoCharge} />
+          </div>
+          {noCharge && (
+            <>
+              <input type="text" className="input" maxLength={500} aria-label="Note for no-charge stay"
+                placeholder="Note (optional) — e.g. Owner's friend"
+                value={ownerNote} onChange={e => setOwnerNote(e.target.value)} />
+              {form.check_in_date && form.check_in_date !== localToday() && (
+                <p className="text-xs" style={{ color: 'var(--text-muted)' }}>Starts today — set check-in to today.</p>
+              )}
+            </>
           )}
         </div>
-      </div>
       )}
 
       <div className="flex justify-end gap-2">
         <button type="button" onClick={onClose} className="btn-secondary">Cancel</button>
         <button
           type="submit"
-          disabled={create.isPending || !form.guest_id || !room || !form.check_in_date || missingReason}
+          disabled={noCharge
+            ? (ownerUse.isPending || !form.guest_id || !room || form.check_in_date !== localToday())
+            : (create.isPending || !form.guest_id || !room || !form.check_in_date || missingReason)}
           className="btn-primary"
         >
-          {create.isPending ? 'Saving…' : backdated ? (kind === 'completed' ? 'Record Past Stay' : 'Record Stay & Check In') : 'Create Reservation'}
+          {noCharge ? (ownerUse.isPending ? 'Saving…' : 'Mark Room In Use') : create.isPending ? 'Saving…' : backdated ? (kind === 'completed' ? 'Record Past Stay' : 'Record Stay & Check In') : 'Create Reservation'}
         </button>
       </div>
     </form>
