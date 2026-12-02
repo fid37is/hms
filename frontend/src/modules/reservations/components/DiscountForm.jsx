@@ -10,8 +10,11 @@ import toast from 'react-hot-toast';
 // or mid-stay (the room charge on the open folio is reduced to match).
 export default function DiscountForm({ reservation: res, onSuccess, onClose }) {
   const inHouse = res.status === 'checked_in';
-  const nights  = Math.ceil((new Date(res.check_out_date) - new Date(res.check_in_date)) / 86400000);
-  const gross   = res.rate_per_night * nights;
+  // An open stay (started with no check-out date) has no stay total: its discount is per night,
+  // and every night stays charged at the full rate with the discount shown as its own line.
+  const isOpen  = !res.check_out_date || !!res.open_stay;
+  const nights  = res.check_out_date ? Math.ceil((new Date(res.check_out_date) - new Date(res.check_in_date)) / 86400000) : 0;
+  const gross   = isOpen ? res.rate_per_night : res.rate_per_night * nights;
 
   const [discount, setDiscount] = useState(() => discountFormFromReservation(res));
 
@@ -40,10 +43,12 @@ export default function DiscountForm({ reservation: res, onSuccess, onClose }) {
       <div className="rounded-lg p-4 space-y-2" style={{ backgroundColor: 'var(--bg-subtle)' }}>
         {[
           ['Guest',   res.guests?.full_name],
-          ['Stay',    `${formatDate(res.check_in_date)} → ${formatDate(res.check_out_date)} (${nights} night${nights !== 1 ? 's' : ''})`],
+          ['Stay',    isOpen
+            ? `${formatDate(res.check_in_date)} → ${res.check_out_date ? formatDate(res.check_out_date) : 'Open'} (charged nightly)`
+            : `${formatDate(res.check_in_date)} → ${formatDate(res.check_out_date)} (${nights} night${nights !== 1 ? 's' : ''})`],
           ['Rate',    `${formatCurrency(res.rate_per_night)}/night${res.rate_plan_name ? ` · ${res.rate_plan_name}` : ''}`],
-          ['Subtotal', formatCurrency(gross)],
-          ...(hadDiscount ? [['Current discount', `− ${formatCurrency(res.discount_amount)}`]] : []),
+          ...(isOpen ? [] : [['Subtotal', formatCurrency(gross)]]),
+          ...(hadDiscount ? [['Current discount', `− ${formatCurrency(res.discount_amount)}${isOpen ? ' per night' : ''}`]] : []),
         ].map(([label, value]) => (
           <div key={label} className="flex justify-between text-sm gap-4">
             <span style={{ color: 'var(--text-muted)' }}>{label}</span>
@@ -52,11 +57,13 @@ export default function DiscountForm({ reservation: res, onSuccess, onClose }) {
         ))}
       </div>
 
-      <DiscountFields gross={gross} value={discount} onChange={setDiscount} />
+      <DiscountFields gross={gross} perNight={isOpen} value={discount} onChange={setDiscount} />
 
       {inHouse && (
         <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-          The guest is in-house: the room charge on their folio will be adjusted and the balance recalculated.
+          {isOpen
+            ? 'The guest is in-house: every night already charged gets the discount as its own line, and later nights follow it. The full rate stays visible on each night.'
+            : 'The guest is in-house: the room charge on their folio will be adjusted and the balance recalculated.'}
         </p>
       )}
 

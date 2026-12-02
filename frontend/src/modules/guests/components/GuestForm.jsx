@@ -4,7 +4,7 @@ import * as guestApi from '../../../lib/api/guestApi';
 import * as resApi   from '../../../lib/api/reservationApi';
 import RoomPicker    from '../../reservations/components/RoomPicker';
 import DiscountFields from '../../reservations/components/DiscountFields';
-import BackdateNotice from '../../reservations/components/BackdateNotice';
+import BackdateNotice, { BackdateBanner } from '../../reservations/components/BackdateNotice';
 import { classifyStay } from '../../../utils/backdate';
 import { effectiveRate, discountFromForm, discountPayload, NO_DISCOUNT } from '../../../utils/pricing';
 import { formatCurrency } from '../../../utils/format';
@@ -153,7 +153,7 @@ export default function GuestForm({ guest, onSuccess, onClose }) {
             guest_id:       createdGuestId.current,
             room_id:        room.id,
             check_in_date:  stay.check_in_date,
-            check_out_date: stay.check_out_date,
+            check_out_date: stay.check_out_date || null,
             adults:         Number(stay.adults)   || 1,
             children:       Number(stay.children) || 0,
             rate_per_night: rate,
@@ -170,7 +170,7 @@ export default function GuestForm({ guest, onSuccess, onClose }) {
           guest_id:       createdGuestId.current,
           room_id:        room.id,
           check_in_date:  stay.check_in_date,
-          check_out_date: stay.check_out_date,
+          check_out_date: stay.check_out_date || null,
           adults:         Number(stay.adults)   || 1,
           children:       Number(stay.children) || 0,
           rate_per_night: rate,
@@ -338,17 +338,23 @@ export default function GuestForm({ guest, onSuccess, onClose }) {
                     value={stay.check_in_date}
                     onChange={e => {
                       setStayF(e);
-                      if (stay.check_out_date <= e.target.value) {
+                      if (stay.check_out_date && stay.check_out_date <= e.target.value) {
                         const d = new Date(e.target.value); d.setDate(d.getDate() + 1);
                         setStay(p => ({ ...p, check_in_date: e.target.value, check_out_date: toISODate(d) }));
                       }
                     }} />
                 </Field>
-                <Field label="Check-out *" htmlFor="gf-cout">
-                  <input id="gf-cout" name="check_out_date" type="date" className="input" required
+                <Field label="Check-out" htmlFor="gf-cout">
+                  <input id="gf-cout" name="check_out_date" type="date" className="input"
                     min={stay.check_in_date || todayStr()} value={stay.check_out_date} onChange={setStayF} />
                 </Field>
               </Row>
+
+              <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                Leave check-out blank if the guest has no set departure — nights are charged daily until check-out.
+              </p>
+
+              <BackdateBanner kind={kind} />
 
               <Row>
                 <Field label="Adults" htmlFor="gf-adults">

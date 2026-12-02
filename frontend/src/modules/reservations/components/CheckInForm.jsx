@@ -21,12 +21,14 @@ export default function CheckInForm({ reservation: res, onSuccess, onClose }) {
   const canDiscount = useAuthStore(s => s.hasPermission('billing:discount'));
   const [discount, setDiscount] = useState(() => discountFormFromReservation(res));
 
+  // A booking with no check-out date is an open stay: nothing to adjust, nights are charged daily
+  const hasCheckOut = !!res.check_out_date;
   // If check_out_date is in the past, default to today + original duration
-  const originalNights = Math.ceil(
+  const originalNights = hasCheckOut ? Math.ceil(
     (new Date(res.check_out_date) - new Date(res.check_in_date)) / 86400000
-  );
-  const checkOutIsPast = res.check_out_date < today();
-  const defaultCheckOut = checkOutIsPast
+  ) : 0;
+  const checkOutIsPast = hasCheckOut && res.check_out_date < today();
+  const defaultCheckOut = !hasCheckOut ? '' : checkOutIsPast
     ? (() => {
         const d = new Date();
         d.setDate(d.getDate() + originalNights);
@@ -38,10 +40,12 @@ export default function CheckInForm({ reservation: res, onSuccess, onClose }) {
 
   // Always calculate nights from check_in_date to the (possibly adjusted) checkout date
   const effectiveCheckIn = today() > res.check_in_date ? today() : res.check_in_date;
-  const nights   = Math.max(1, Math.ceil((new Date(checkOutDate) - new Date(effectiveCheckIn)) / 86400000));
+  const isOpen   = !checkOutDate;
+  const nights   = isOpen ? 0 : Math.max(1, Math.ceil((new Date(checkOutDate) - new Date(effectiveCheckIn)) / 86400000));
   const grossDue       = res.rate_per_night * nights;
-  const discountAmount = discountFromForm(grossDue, discount);
-  const totalDue       = grossDue - discountAmount;          // net payable for the room
+  // An open stay has no total, so its discount is per night (rate_per_night is the base)
+  const discountAmount = discountFromForm(isOpen ? res.rate_per_night : grossDue, discount);
+  const totalDue       = isOpen ? 0 : grossDue - discountAmount;          // net payable for the room
   const deposit    = res.deposit_paid ? (res.deposit_amount || 0) : 0;
   // User types in Naira — convert to kobo (* 100) for comparison against DB values
   const parsedPaid = paymentMode !== 'pay_later' ? (parseInt(paidAmount, 10) || 0) * 100 : 0;
@@ -63,7 +67,7 @@ export default function CheckInForm({ reservation: res, onSuccess, onClose }) {
     queryKey: ['rooms-available-checkin', effectiveCheckIn, checkOutDate, res.room_type_id],
     queryFn:  () => roomApi.checkAvailability({
       check_in_date:  effectiveCheckIn,
-      check_out_date: checkOutDate,
+      check_out_date: checkOutDate || undefined,
       type_id:        res.room_type_id || undefined,
     }).then(r => r.data.data),
     enabled: !res.rooms?.id,
@@ -96,10 +100,10 @@ export default function CheckInForm({ reservation: res, onSuccess, onClose }) {
       await assignRoom.mutateAsync(roomId);
     }
     // If dates changed, update reservation first
-    if (checkOutDate !== res.check_out_date || effectiveCheckIn !== res.check_in_date) {
+    if ((checkOutDate || null) !== (res.check_out_date || null) || effectiveCheckIn !== res.check_in_date) {
       await updateRes.mutateAsync({
         check_in_date:  effectiveCheckIn,
-        check_out_date: checkOutDate,
+        ...(checkOutDate ? { check_out_date: checkOutDate } : {}),
       });
     }
     // Then apply a new/changed/removed discount so check-in posts the net charge
@@ -130,6 +134,7 @@ export default function CheckInForm({ reservation: res, onSuccess, onClose }) {
 
   const isBusy    = checkIn.isPending || assignRoom.isPending || updateRes.isPending || applyDiscount.isPending;
   const canCheckIn = (res.rooms?.id || roomId) && !discountMissingReason &&
+    !(isOpen && paymentMode === 'full') &&
     (paymentMode === 'pay_later' || parsedPaid > 0);
 
   return (
@@ -156,11 +161,17 @@ export default function CheckInForm({ reservation: res, onSuccess, onClose }) {
             ? `Room ${selectedRoom.number}${selectedRoom.room_types?.name ? ` — ${selectedRoom.room_types.name}` : ''}`
             : bookedTypeName ? `${bookedTypeName} · unassigned` : '—'],
           ['Check-in',    formatDate(effectiveCheckIn)],
-          ['Check-out',   formatDate(checkOutDate)],
-          ['Duration',    `${nights} night${nights > 1 ? 's' : ''} @ ${formatCurrency(res.rate_per_night)}/night`],
+          ['Check-out',   isOpen ? 'Not set — open stay' : formatDate(checkOutDate)],
+          ['Duration',    isOpen
+            ? `Open · ${formatCurrency(res.rate_per_night)}/night, charged nightly`
+            : `${nights} night${nights > 1 ? 's' : ''} @ ${formatCurrency(res.rate_per_night)}/night`],
           ...(res.rate_plan_name ? [['Rate plan', res.rate_plan_name]] : []),
-          ...(discountAmount > 0 ? [['Subtotal', formatCurrency(grossDue)], ['Discount', `− ${formatCurrency(discountAmount)}`]] : []),
-          ['Total',       formatCurrency(totalDue)],
+          ...(discountAmount > 0
+            ? (isOpen
+                ? [['Discount', `− ${formatCurrency(discountAmount)} per night`]]
+                : [['Subtotal', formatCurrency(grossDue)], ['Discount', `− ${formatCurrency(discountAmount)}`]])
+            : []),
+          ['Total',       isOpen ? 'Charged nightly' : formatCurrency(totalDue)],
           ...(deposit > 0 ? [['Deposit Paid', formatCurrency(deposit)]] : []),
         ].map(([label, value]) => (
           <div key={label} className="flex justify-between text-sm">
@@ -179,7 +190,7 @@ export default function CheckInForm({ reservation: res, onSuccess, onClose }) {
             min={new Date(new Date(effectiveCheckIn).getTime() + 86400000).toISOString().split('T')[0]}
             onChange={e => {
               setCheckOutDate(e.target.value);
-              if (paymentMode === 'full') {
+              if (paymentMode === 'full' && e.target.value) {
                 const newNights = Math.max(1, Math.ceil((new Date(e.target.value) - new Date(effectiveCheckIn)) / 86400000));
                 setPaidAmount(String(Math.round((res.rate_per_night * newNights - deposit) / 100)));
               }
@@ -218,7 +229,8 @@ export default function CheckInForm({ reservation: res, onSuccess, onClose }) {
       {/* Discount — adjust the price for this guest before collecting payment */}
       {(canDiscount || discountAmount > 0) && (
         <div className="space-y-2">
-          <DiscountFields gross={grossDue} value={discount} onChange={setDiscount} locked={!canDiscount} />
+          <DiscountFields gross={isOpen ? res.rate_per_night : grossDue} perNight={isOpen}
+            value={discount} onChange={setDiscount} locked={!canDiscount} />
         </div>
       )}
 
@@ -230,7 +242,7 @@ export default function CheckInForm({ reservation: res, onSuccess, onClose }) {
             { value: 'full',      label: 'Full Payment',    sub: formatCurrency(totalDue - deposit) },
             { value: 'partial',   label: 'Partial Payment', sub: 'Collect now, rest later' },
             { value: 'pay_later', label: 'Pay Later',       sub: 'Settle at check-out' },
-          ].map(opt => (
+          ].filter(opt => !(isOpen && opt.value === 'full')).map(opt => (
             <button key={opt.value} type="button"
               onClick={() => {
                 setPaymentMode(opt.value);
@@ -289,6 +301,11 @@ export default function CheckInForm({ reservation: res, onSuccess, onClose }) {
       </div>
 
       {/* Balance summary */}
+      {isOpen ? (
+        <div className="rounded-lg p-3 text-sm" style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-sub)' }}>
+          Open stay — room charges are added each night until check-out.
+        </div>
+      ) : (
       <div className="rounded-lg p-3 flex justify-between text-sm"
         style={{ backgroundColor: balance > 0 ? 'var(--s-yellow-bg)' : 'var(--s-green-bg)' }}>
         <span style={{ color: balance > 0 ? 'var(--s-yellow-text)' : 'var(--s-green-text)' }}>
@@ -298,6 +315,7 @@ export default function CheckInForm({ reservation: res, onSuccess, onClose }) {
           {balance > 0 ? formatCurrency(balance) : ''}
         </span>
       </div>
+      )}
 
       <div className="flex justify-end gap-2">
         <button type="button" onClick={onClose} className="btn-secondary">Cancel</button>

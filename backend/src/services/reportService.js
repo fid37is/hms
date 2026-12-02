@@ -148,7 +148,7 @@ export const getOccupancyReport = async (orgId, dateFrom, dateTo) => {
     .eq('org_id', orgId)
     .in('status', ['confirmed', 'checked_in', 'checked_out'])
     .lt('check_in_date', dateTo)    // check-in before range ends
-    .gt('check_out_date', dateFrom) // check-out after range starts
+    .or(`check_out_date.is.null,check_out_date.gt.${dateFrom}`) // check-out after range starts (or still open)
     .order('check_in_date');
 
   if (error) throw new AppError(`Failed to fetch occupancy data: ${error.message}`, 500);
@@ -162,7 +162,8 @@ export const getOccupancyReport = async (orgId, dateFrom, dateTo) => {
 
   const occupiedNights = (reservations || []).reduce((sum, r) => {
     const start = new Date(Math.max(new Date(r.check_in_date), new Date(dateFrom)));
-    const end   = new Date(Math.min(new Date(r.check_out_date), new Date(dateTo)));
+    // open stay (no check-out date yet) counts up to the end of the range
+    const end   = new Date(Math.min(r.check_out_date ? new Date(r.check_out_date) : new Date(dateTo), new Date(dateTo)));
     return sum + Math.max(0, Math.ceil((end - start) / (1000 * 60 * 60 * 24)));
   }, 0);
 
@@ -310,7 +311,7 @@ export const getNightAudit = async (orgId, date) => {
     supabase.from('reservations')
       .select('id, reservation_no, check_in_date, check_out_date, rate_per_night, guests!guest_id ( full_name ), rooms!room_id ( number )')
       .eq('org_id', orgId).eq('status', 'checked_in')
-      .lte('check_in_date', date).gt('check_out_date', date),
+      .lte('check_in_date', date).or(`check_out_date.is.null,check_out_date.gt.${date}`),
 
     // Payments received on this date
     supabase.from('payments')

@@ -12,6 +12,7 @@ import ReservationDetail  from './components/ReservationDetail';
 import CheckInForm        from './components/CheckInForm';
 import CheckOutForm       from './components/CheckOutForm';
 import ExtendStayForm     from './components/ExtendStayForm';
+import SetCheckOutForm    from './components/SetCheckOutForm';
 import ChangeRoomForm     from './components/ChangeRoomForm';
 import DiscountForm       from './components/DiscountForm';
 import { formatDate, formatCurrency } from '../../utils/format';
@@ -174,7 +175,7 @@ export default function ReservationsPage() {
         : String(bv).localeCompare(String(av));
     });
 
-  const panelTitle = { new: 'New Reservation', detail: 'Reservation', checkin: 'Check In', checkout: 'Check Out', extend: 'Extend Stay', changeroom: 'Change Room', discount: 'Discount' }[panel?.type] || '';
+  const panelTitle = { new: 'New Reservation', detail: 'Reservation', checkin: 'Check In', checkout: 'Check Out', extend: 'Extend Stay', setcheckout: 'Set Check-out', addroom: 'Add Room', changeroom: 'Change Room', discount: 'Discount' }[panel?.type] || '';
 
   const panelContent = () => {
     if (!panel) return null;
@@ -182,8 +183,10 @@ export default function ReservationsPage() {
       case 'detail':   return <ReservationDetail reservation={panel.res} onAction={(type) => openPanel(type, panel.res)} />;
       case 'new':      return <ReservationForm onSuccess={onDone} onClose={closePanel} />;
       case 'checkin':  return <CheckInForm reservation={panel.res} onSuccess={onDone} onClose={closePanel} />;
-      case 'checkout': return <CheckOutForm reservation={panel.res} onSuccess={onDone} onExtend={() => openPanel('extend', panel.res)} />;
+      case 'checkout': return <CheckOutForm reservation={panel.res} onSuccess={onDone} onExtend={() => openPanel(panel.res.check_out_date ? 'extend' : 'setcheckout', panel.res)} />;
       case 'extend':   return <ExtendStayForm reservation={panel.res} onSuccess={onDone} onClose={closePanel} />;
+      case 'setcheckout': return <SetCheckOutForm reservation={panel.res} onSuccess={onDone} onClose={closePanel} />;
+      case 'addroom':  return <ReservationForm groupWith={panel.res} onSuccess={onDone} onClose={closePanel} />;
       case 'discount':   return <DiscountForm reservation={panel.res} onSuccess={onDone} onClose={closePanel} />;
       case 'changeroom': return <ChangeRoomForm reservation={panel.res} onSuccess={() => { onDone(); qc.invalidateQueries(['rooms']); qc.invalidateQueries(['rooms-available']); }} onClose={closePanel} />;
       default:         return null;
@@ -200,7 +203,7 @@ export default function ReservationsPage() {
         ? <span className="font-medium" style={{ color: 'var(--text-base)' }}>Room {r.rooms.number}</span>
         : <span style={{ color: 'var(--text-muted)' }}>Unassigned</span> },
     { key: 'check_in_date',  label: 'Check-in',  render: r => formatDate(r.check_in_date)   },
-    { key: 'check_out_date', label: 'Check-out', render: r => formatDate(r.check_out_date)  },
+    { key: 'check_out_date', label: 'Check-out', render: r => r.check_out_date ? formatDate(r.check_out_date) : 'Open' },
     { key: 'total_amount',   label: 'Amount',    render: r => formatCurrency(r.total_amount) },
     { key: 'status',         label: 'Status',    render: r => <StatusBadge status={r.status} /> },
 
@@ -260,7 +263,7 @@ export default function ReservationsPage() {
           <span className="font-mono text-xs font-medium" style={{ color: 'var(--brand)' }}>{r.reservation_no}</span>
           <p className="text-sm font-medium mt-0.5" style={{ color: 'var(--text-base)' }}>{r.guests?.full_name || '—'}</p>
           <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-            {r.rooms?.number ? `Room ${r.rooms.number}` : 'Unassigned'} · {formatDate(r.check_in_date)} → {formatDate(r.check_out_date)}
+            {r.rooms?.number ? `Room ${r.rooms.number}` : 'Unassigned'} · {formatDate(r.check_in_date)} → {r.check_out_date ? formatDate(r.check_out_date) : 'Open'}
           </p>
         </div>
         <div className="text-right flex-shrink-0 flex flex-col gap-1 items-end">

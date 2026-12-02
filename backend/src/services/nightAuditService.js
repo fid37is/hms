@@ -12,6 +12,7 @@
 
 import { supabase }   from '../config/supabase.js';
 import { AppError }   from '../middleware/errorHandler.js';
+import { calcDiscount, discountLabel } from './pricingService.js';
 
 // ── helpers ─────────────────────────────────────────────────────────────────
 
@@ -78,7 +79,7 @@ export const getAuditPreview = async (orgId, date) => {
       .eq('org_id', orgId)
       .in('status', ['checked_in', 'checked_out'])
       .lte('check_in_date', date)
-      .gt('check_out_date', date),
+      .or(`check_out_date.is.null,check_out_date.gt.${date}`),   // no check-out date = open stay, still in house
 
     // Expected arrivals on this date (confirmed or already checked in)
     supabase.from('reservations')
@@ -159,11 +160,11 @@ export const runNightAudit = async (orgId, date, runBy) => {
     //    (check_in_date <= date AND check_out_date > date covers the night of `date`)
     const { data: inHouse, error: ihErr } = await supabase
       .from('reservations')
-      .select('id, reservation_no, rate_per_night, guest_id, room_id, guests!guest_id(full_name), rooms!room_id(number)')
+      .select('id, reservation_no, rate_per_night, open_stay, discount_type, discount_value, discount_reason, guest_id, room_id, guests!guest_id(full_name), rooms!room_id(number)')
       .eq('org_id', orgId)
       .in('status', ['checked_in', 'checked_out'])
       .lte('check_in_date', date)
-      .gt('check_out_date', date);
+      .or(`check_out_date.is.null,check_out_date.gt.${date}`);   // open stays (no check-out date) are charged nightly too
 
     if (ihErr) throw new AppError(ihErr.message, 500);
 
@@ -223,10 +224,22 @@ export const runNightAudit = async (orgId, date, runBy) => {
         continue;
       }
 
+      // Open stay with an agreed discount: post it as its own line beside the full-rate charge,
+      // so the real nightly price stays visible on the folio.
+      const perNight = res.open_stay ? calcDiscount(res.rate_per_night, res.discount_type, res.discount_value) : 0;
+      if (perNight > 0) {
+        await supabase.from('folio_items').insert({
+          org_id: orgId, folio_id: folio.id, department: 'room',
+          description: `Discount — ${date} (${discountLabel(res.discount_type, res.discount_value, res.discount_reason)})`,
+          quantity: 1, unit_price: -perNight, amount: -perNight, tax_amount: 0, is_voided: false,
+          posted_by: runBy, posted_at: postedAt,
+        });
+      }
+
       await updateFolioTotals(folio.id);
       chargesPosted++;
-      totalRoomRevenue += res.rate_per_night;
-      chargeResults.push({ reservation_id: res.id, guest: res.guests?.full_name, room: res.rooms?.number, amount: res.rate_per_night });
+      totalRoomRevenue += res.rate_per_night - perNight;
+      chargeResults.push({ reservation_id: res.id, guest: res.guests?.full_name, room: res.rooms?.number, amount: res.rate_per_night - perNight });
     }
 
     // 5. Handle no-shows: confirmed reservations whose check-in date has passed

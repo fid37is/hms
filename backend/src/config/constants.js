@@ -164,6 +164,7 @@ export const BOOKING_SOURCE = {
   OTA_EXPEDIA:     'ota_expedia',
   CORPORATE:       'corporate',
   REFERRAL:        'referral',
+  OWNER_USE:       'owner_use',   // owner's guest, no charge — set only by the owner-use flow
 };
 
 export const GUEST_CATEGORY = {

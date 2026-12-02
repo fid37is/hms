@@ -140,7 +140,7 @@ export const publicCreateReservation = async (req, res, next) => {
         .eq('room_type_id', room_type_id)
         .eq('status', 'confirmed')
         .lt('check_in_date', checkOut)
-        .gt('check_out_date', checkIn);
+        .or(`check_out_date.is.null,check_out_date.gt.${checkIn}`);   // open stays hold the room too
 
       const { data: checkedInOverlap } = await supabase
         .from('reservations')
@@ -148,7 +148,7 @@ export const publicCreateReservation = async (req, res, next) => {
         .eq('org_id', req.orgId)
         .eq('status', 'checked_in')
         .lt('check_in_date', checkOut)
-        .gt('check_out_date', checkIn)
+        .or(`check_out_date.is.null,check_out_date.gt.${checkIn}`)
         .not('room_id', 'is', null);
 
       const checkedInRoomIds = (checkedInOverlap || []).map(r => r.room_id);

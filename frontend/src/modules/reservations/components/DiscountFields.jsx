@@ -6,10 +6,11 @@ import { discountFromForm, discountValueKobo, NO_DISCOUNT } from '../../../utils
 // Reusable discount input: none / percentage / fixed ₦ amount, with a required
 // reason. Hidden for staff without the billing:discount permission.
 //
-//   gross     stay total before discount (kobo)
+//   gross     stay total before discount (kobo) — or one night's rate when perNight is set
+//   perNight  open stay (no check-out date): the discount is per night, not off a stay total
 //   value     { type: '' | 'percent' | 'fixed', value: string, reason: string }
 //   onChange  (nextValue) => void
-export default function DiscountFields({ gross, value, onChange, locked = false }) {
+export default function DiscountFields({ gross, value, onChange, locked = false, perNight = false }) {
   const canDiscount = useAuthStore(s => s.hasPermission('billing:discount'));
   if (!canDiscount && !locked) return null;
 
@@ -58,13 +59,13 @@ export default function DiscountFields({ gross, value, onChange, locked = false 
             style={{ backgroundColor: 'var(--s-green-bg)', color: 'var(--s-green-text)' }}>
             <span className="text-sm flex items-center gap-2">
               <Percent size={13} />
-              Discount −{formatCurrency(amount)}
+              Discount −{formatCurrency(amount)}{perNight ? ' per night' : ''}
             </span>
-            <span className="text-sm font-semibold">Payable {formatCurrency(net)}</span>
+            <span className="text-sm font-semibold">Payable {formatCurrency(net)}{perNight ? ' / night' : ''}</span>
           </div>
           {d.type === 'fixed' && discountValueKobo(d) > (gross || 0) && (
             <p className="text-xs" style={{ color: 'var(--s-yellow-text)' }}>
-              Discount is capped at the stay total.
+              Discount is capped at the {perNight ? 'nightly rate' : 'stay total'}.
             </p>
           )}
         </>

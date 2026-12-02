@@ -1,6 +1,7 @@
 // src/modules/reservations/components/ReservationDetail.jsx
 import { useQuery } from '@tanstack/react-query';
 import { LogIn, LogOut, BedDouble, ArrowLeftRight, Percent, Tag, User, Calendar, CreditCard, FileText, Expand } from 'lucide-react';
+import GroupBilling from './GroupBilling';
 import * as resApi from '../../../lib/api/reservationApi';
 import StatusBadge from '../../../components/shared/StatusBadge';
 import { formatCurrency, formatDate, formatDateTime } from '../../../utils/format';
@@ -44,7 +45,9 @@ export default function ReservationDetail({ reservation: r, onAction }) {
 
   const res = data || r;
   const canDiscount = useAuthStore(s => s.hasPermission('billing:discount'));
-  const nights = Math.ceil((new Date(res.check_out_date) - new Date(res.check_in_date)) / 86400000);
+  // No check-out date = open stay: runs until the guest is checked out
+  const isOpenStay = !res.check_out_date;
+  const nights = isOpenStay ? 0 : Math.ceil((new Date(res.check_out_date) - new Date(res.check_in_date)) / 86400000);
   const payStyle = PAYMENT_STATUS_STYLE[res.payment_status] || PAYMENT_STATUS_STYLE.pending;
 
   if (isLoading && !data) return (
@@ -85,8 +88,8 @@ export default function ReservationDetail({ reservation: r, onAction }) {
         <Section icon={Calendar} title="Stay">
           <InfoRow label="Room"      value={res.rooms?.number ? `Room ${res.rooms.number}${res.rooms.room_types?.name ? ` — ${res.rooms.room_types.name}` : ''}` : 'Unassigned'} />
           <InfoRow label="Check-in"  value={formatDate(res.check_in_date)} />
-          <InfoRow label="Check-out" value={formatDate(res.check_out_date)} />
-          <InfoRow label="Duration"  value={`${nights} night${nights !== 1 ? 's' : ''}`} />
+          <InfoRow label="Check-out" value={isOpenStay ? 'Not set (open stay)' : formatDate(res.check_out_date)} />
+          <InfoRow label="Duration"  value={isOpenStay ? 'Open — charged nightly until check-out' : `${nights} night${nights !== 1 ? 's' : ''}`} />
           <InfoRow label="Adults"    value={res.adults} />
           {res.children > 0 && <InfoRow label="Children" value={res.children} />}
           <InfoRow label="Source"    value={res.booking_source?.replace(/_/g, ' ')} />
@@ -104,7 +107,16 @@ export default function ReservationDetail({ reservation: r, onAction }) {
         {/* Financials */}
         <Section icon={CreditCard} title="Financials">
           <InfoRow label="Rate / night"  value={formatCurrency(res.rate_per_night)} />
-          {res.discount_amount > 0 && (
+          {res.discount_amount > 0 && (isOpenStay || res.open_stay) && (
+            <>
+              <InfoRow
+                label={`Discount${res.discount_type === 'percent' ? ` (${res.discount_value}%)` : ''} per night`}
+                value={`− ${formatCurrency(res.discount_amount)}`} />
+              <InfoRow label="Payable / night" value={formatCurrency(Math.max(0, res.rate_per_night - res.discount_amount))} />
+              <InfoRow label="Reason" value={res.discount_reason} />
+            </>
+          )}
+          {res.discount_amount > 0 && !(isOpenStay || res.open_stay) && (
             <>
               <InfoRow label="Subtotal" value={formatCurrency((res.total_amount || 0) + res.discount_amount)} />
               <InfoRow
@@ -113,11 +125,15 @@ export default function ReservationDetail({ reservation: r, onAction }) {
               <InfoRow label="Reason" value={res.discount_reason} />
             </>
           )}
-          <InfoRow label={res.discount_amount > 0 ? 'Total payable' : 'Total'} value={formatCurrency(res.total_amount)} />
+          <InfoRow label={res.discount_amount > 0 ? 'Total payable' : 'Total'}
+            value={isOpenStay && res.status !== 'checked_out' ? 'Charged nightly' : formatCurrency(res.total_amount)} />
           {res.deposit_amount > 0 && <InfoRow label="Deposit" value={formatCurrency(res.deposit_amount)} />}
           {res.amount_paid > 0    && <InfoRow label="Paid"    value={formatCurrency(res.amount_paid)} />}
           <InfoRow label="Payment method" value={res.payment_method?.replace(/_/g, ' ')} />
         </Section>
+
+        {/* Rooms booked together with this one */}
+        {res.group_id && <GroupBilling reservation={res} />}
 
         {/* Timestamps */}
         {(res.actual_check_in || res.actual_check_out) && (
@@ -160,6 +176,16 @@ export default function ReservationDetail({ reservation: r, onAction }) {
             onClick={() => onAction('changeroom')}>
             <ArrowLeftRight size={14} /> {res.rooms?.number ? 'Change Room' : 'Assign Room'}
           </button>
+          <button className="btn-ghost text-sm flex items-center gap-2 justify-center"
+            onClick={() => onAction('addroom')}>
+            <BedDouble size={14} /> Add Room
+          </button>
+          {isOpenStay && (
+            <button className="btn-ghost text-sm flex items-center gap-2 justify-center"
+              onClick={() => onAction('setcheckout')}>
+              <Calendar size={14} /> Set Check-out
+            </button>
+          )}
           {res.status === 'confirmed' && (
             <button className="btn-primary text-sm flex items-center gap-2 flex-1 justify-center"
               onClick={() => onAction('checkin')}>

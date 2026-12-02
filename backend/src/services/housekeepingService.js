@@ -4,6 +4,54 @@ import { supabase }    from '../config/supabase.js';
 import { AppError }    from '../middleware/errorHandler.js';
 import { ROOM_STATUS } from '../config/constants.js';
 
+const todayInTz = (tz) => {
+  try { return new Intl.DateTimeFormat('en-CA', { timeZone: tz || 'Africa/Lagos' }).format(new Date()); }
+  catch { return new Date().toISOString().slice(0, 10); }
+};
+
+// Every room with a guest in it needs cleaning each day they stay. This adds one
+// 'stayover_clean' task per in-house room for today (rooms checked in today arrive clean,
+// so they start tomorrow). Safe to run any number of times: a unique (room_id, task_date)
+// index means a room never gets two daily tasks for the same date.
+// Covers every checked-in stay, owner (no-charge) use included.
+export const generateStayoverTasks = async () => {
+  const { data: stays, error } = await supabase
+    .from('reservations')
+    .select('org_id, room_id, check_in_date')
+    .eq('status', 'checked_in')
+    .not('room_id', 'is', null);
+  if (error) throw new AppError(`Failed to load in-house stays: ${error.message}`, 500);
+
+  const byOrg = {};
+  for (const s of stays || []) (byOrg[s.org_id] ||= []).push(s);
+  const orgIds = Object.keys(byOrg);
+  if (!orgIds.length) return { created: 0 };
+
+  const { data: cfgs } = await supabase.from('hotel_config').select('org_id, timezone').in('org_id', orgIds);
+  const tzByOrg = Object.fromEntries((cfgs || []).map(c => [c.org_id, c.timezone]));
+
+  let created = 0;
+  for (const orgId of orgIds) {
+    const today   = todayInTz(tzByOrg[orgId]);
+    const roomIds = [...new Set(
+      byOrg[orgId].filter(s => String(s.check_in_date).slice(0, 10) < today).map(s => s.room_id)
+    )];
+    if (!roomIds.length) continue;
+
+    const rows = roomIds.map(room_id => ({
+      org_id: orgId, room_id, task_type: 'stayover_clean', priority: 'normal', status: 'pending',
+      assigned_to: null, assigned_by: null, notes: `Daily clean — ${today}`, task_date: today,
+    }));
+    const { data, error: upErr } = await supabase
+      .from('housekeeping_tasks')
+      .upsert(rows, { onConflict: 'room_id,task_date', ignoreDuplicates: true })
+      .select('id');
+    if (upErr) { console.error(`[housekeeping] daily tasks failed for org ${orgId}:`, upErr.message); continue; }
+    created += (data || []).length;
+  }
+  return { created };
+};
+
 export const getAllTasks = async (orgId, filters = {}, page = 1, limit = 20) => {
   const from = (page - 1) * limit;
 

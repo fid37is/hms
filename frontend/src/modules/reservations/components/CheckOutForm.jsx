@@ -40,7 +40,8 @@ export default function CheckOutForm({ reservation: res, onSuccess, onExtend }) 
   const checkOut = useMutation({
     mutationFn: () => resApi.checkOut(res.id),
     onSuccess: () => { toast.success('Guest checked out'); onSuccess(); },
-    onError:   (e) => toast.error(e.response?.data?.message || 'Check-out failed'),
+    // For an open stay the server posts any outstanding nights before checking the balance — reload the folio
+    onError:   (e) => { toast.error(e.response?.data?.message || 'Check-out failed'); refetch(); },
   });
 
   if (isLoading) return <LoadingSpinner center />;
@@ -58,7 +59,7 @@ export default function CheckOutForm({ reservation: res, onSuccess, onExtend }) 
           ['Guest',         res.guests?.full_name],
           ['Room',          res.rooms?.number ? `Room ${res.rooms.number}` : '—'],
           ['Checked in',    formatDate(res.actual_check_in || res.check_in_date)],
-          ['Check-out',     formatDate(res.check_out_date)],
+          ['Check-out',     res.check_out_date ? formatDate(res.check_out_date) : 'Today (open stay)'],
           ['Total Charges', formatCurrency(totalCharges)],
           ['Total Paid',    formatCurrency(totalPayments)],
         ].map(([label, value]) => (

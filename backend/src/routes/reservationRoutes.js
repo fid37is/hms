@@ -8,6 +8,8 @@ import { PERMISSIONS }       from '../config/constants.js';
 import {
   createReservationSchema,
   backdatedReservationSchema,
+  ownerUseSchema,
+  groupPaymentSchema,
   updateReservationSchema,
   cancelReservationSchema,
   assignRoomSchema,
@@ -18,6 +20,9 @@ import {
   getReservationById,
   createReservation,
   createBackdatedReservation,
+  createOwnerUse,
+  getReservationGroup,
+  payReservationGroup,
   updateReservation,
   checkIn,
   checkOut,
@@ -52,6 +57,21 @@ router.get('/departures/today',
   getTodayDepartures
 );
 
+// GET  /api/v1/reservations/:id/group
+// The rooms booked together with this one, each room's folio balance, and the combined balance.
+router.get('/:id/group',
+  requirePermission(PERMISSIONS.RESERVATIONS.READ),
+  getReservationGroup
+);
+
+// POST /api/v1/reservations/:id/group-payment
+// One payment for the whole group, shared out across the rooms' folios.
+router.post('/:id/group-payment',
+  requirePermission(PERMISSIONS.BILLING.PAYMENT),
+  validate(groupPaymentSchema),
+  payReservationGroup
+);
+
 // GET  /api/v1/reservations/:id
 router.get('/:id',
   requirePermission(PERMISSIONS.RESERVATIONS.READ),
@@ -71,6 +91,15 @@ router.post('/backdate',
   requirePermission(PERMISSIONS.RESERVATIONS.CREATE),
   validate(backdatedReservationSchema),
   createBackdatedReservation
+);
+
+// POST /api/v1/reservations/owner-use
+// Owner is not paying for the room: block it out as in use (checked in, zero rate, no billing).
+router.post('/owner-use',
+  requirePermission(PERMISSIONS.RESERVATIONS.CREATE),
+  requirePermission(PERMISSIONS.RESERVATIONS.CHECKIN),
+  validate(ownerUseSchema),
+  createOwnerUse
 );
 
 // PATCH /api/v1/reservations/:id

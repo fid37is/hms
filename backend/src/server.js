@@ -3,6 +3,7 @@
 import { createServer } from 'http';
 import { seedPermissions } from './services/userService.js';
 import { initTrialJob }    from './jobs/trialJob.js';
+import { initHousekeepingJob } from './jobs/housekeepingJob.js';
 import app     from './app.js';
 import { env } from './config/env.js';
 import { initSocket } from './socket.js';
@@ -21,6 +22,9 @@ seedPermissions()
 
 // Start trial lifecycle job
 initTrialJob();
+
+// Daily cleaning tasks for occupied rooms
+initHousekeepingJob();
 
 httpServer.listen(PORT, () => {
   console.log('--------------------------------------------------');

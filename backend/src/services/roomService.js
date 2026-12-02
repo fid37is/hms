@@ -230,7 +230,7 @@ export const getAllRooms = async (orgId, filters = {}) => {
     .eq('org_id', orgId)
     .eq('status', 'confirmed')
     .not('room_id', 'is', null)
-    .gte('check_out_date', today);
+    .or(`check_out_date.is.null,check_out_date.gte.${today}`);
 
   // Build a map of room_id -> nearest upcoming reservation
   const upcomingByRoom = {};
@@ -394,14 +394,23 @@ const UNBOOKABLE = '("out_of_order","maintenance")';
 
 export const getAvailableRooms = async (orgId, checkIn, checkOut, typeId = null, withMedia = false) => {
   // ── Step 1: rooms tied up by checked-in reservations (have room_id) ──────
-  const { data: roomLevelConflicts } = await supabase
-    .from('reservations')
-    .select('room_id')
-    .eq('org_id', orgId)
-    .in('status', ['confirmed', 'checked_in'])
-    .lt('check_in_date', checkOut)
-    .gt('check_out_date', checkIn)
-    .not('room_id', 'is', null);
+  // checkOut may be missing (open stay): then any booking that hasn't ended before check-in conflicts.
+  // A reservation with no check-out date is itself open-ended and holds its room until check-out.
+  const inYmd  = new Date(checkIn).toISOString().slice(0, 10);
+  const outYmd = checkOut ? new Date(checkOut).toISOString().slice(0, 10) : null;
+  const overlapsStay = (q) => {
+    q = q.or(`check_out_date.is.null,check_out_date.gt.${inYmd}`);
+    return outYmd ? q.lt('check_in_date', outYmd) : q;
+  };
+
+  const { data: roomLevelConflicts } = await overlapsStay(
+    supabase
+      .from('reservations')
+      .select('room_id')
+      .eq('org_id', orgId)
+      .in('status', ['confirmed', 'checked_in'])
+      .not('room_id', 'is', null)
+  );
 
   const conflictingRoomIds = (roomLevelConflicts || [])
     .map(r => r.room_id)
@@ -433,14 +442,14 @@ export const getAvailableRooms = async (orgId, checkIn, checkOut, typeId = null,
   // We must count how many such bookings exist per type and subtract from
   // available physical rooms — otherwise all rooms show as available even
   // when the type is fully booked online.
-  const { data: unassignedBookings } = await supabase
-    .from('reservations')
-    .select('room_type_id')
-    .eq('org_id', orgId)
-    .eq('status', 'confirmed')
-    .is('room_id', null)
-    .lt('check_in_date', checkOut)
-    .gt('check_out_date', checkIn);
+  const { data: unassignedBookings } = await overlapsStay(
+    supabase
+      .from('reservations')
+      .select('room_type_id')
+      .eq('org_id', orgId)
+      .eq('status', 'confirmed')
+      .is('room_id', null)
+  );
 
   // Count unassigned bookings per type
   const unassignedByType = {};

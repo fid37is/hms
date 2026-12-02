@@ -18,6 +18,11 @@ export const validate = (schema, source = 'body') => {
         field:   d.path.join('.'),
         message: d.message.replace(/['"]/g, ''),
       }));
+      // Dev aid: show exactly what was sent and why it was rejected
+      if (process.env.NODE_ENV !== 'production') {
+        console.warn(`[validate] ${req.method} ${req.originalUrl} rejected:`, JSON.stringify(errors),
+          '\n  body:', JSON.stringify(data));
+      }
       return sendValidationError(res, errors);
     }
 
