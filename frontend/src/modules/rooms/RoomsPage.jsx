@@ -87,7 +87,7 @@ export default function RoomsPage() {
       <div className="space-y-4">
 
       {/* Top bar — page tabs + action */}
-      <div className="flex items-center justify-between gap-4">
+      <div className="flex items-center justify-between gap-3 flex-wrap">
         <TabBar
           value={pageTab}
           onChange={(v) => { setPageTab(v); setStatusFilter(''); }}
@@ -115,8 +115,8 @@ export default function RoomsPage() {
             ? <LoadingSpinner center />
             : <RoomGrid
                 rooms={rooms}
-                onStatusChange={(id, status) => updateStatus.mutate({ id, status })}
                 onView={(room) => setViewRoomId(room.id)}
+                onEdit={(room) => { setEditRoom(room); setShowRoomForm(true); }}
               />
           }
         </>

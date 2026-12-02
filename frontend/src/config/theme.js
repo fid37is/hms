@@ -51,37 +51,39 @@ export const lightTokens = {
 };
 
 export const darkTokens = {
-  '--bg-page':      '#1C1208',
-  '--bg-surface':   '#1C1208',
-  '--bg-subtle':    '#261809',
-  '--bg-muted':     '#33220E',
+  // Neutral near-black built from the sidebar colour.
+  // Page = sidebar; each step up (surface > subtle > muted) is a small lift of the same hue.
+  '--bg-page':      '#0B0A09',
+  '--bg-surface':   '#141210',
+  '--bg-subtle':    '#1B1815',
+  '--bg-muted':     '#242019',
 
-  '--border-soft':  '#2C1E0F',
-  '--border-base':  '#3D2910',
+  '--border-soft':  '#23201C',
+  '--border-base':  '#332E28',
 
-  '--text-base':    '#FFE8CC',
-  '--text-sub':     '#C49060',
-  '--text-muted':   '#7A5535',
+  '--text-base':    '#F4EEE8',
+  '--text-sub':     '#B5AA9E',
+  '--text-muted':   '#7C736A',
   '--text-on-brand':'#FFFFFF',
 
   '--brand':        '#F97316',
   '--brand-hover':  '#EA6C0A',
-  '--brand-subtle': '#2C1800',
+  '--brand-subtle': 'rgba(249,115,22,0.14)',
   '--accent':       '#F5A623',
 
-  '--sidebar-bg':           '#0E0805',
-  '--sidebar-border':       '#1C1208',
-  '--sidebar-text':         'rgba(255,235,210,0.4)',
+  '--sidebar-bg':           '#0B0A09',
+  '--sidebar-border':       '#1E1B18',
+  '--sidebar-text':         'rgba(244,238,232,0.45)',
   '--sidebar-text-active':  '#FFEAD0',
-  '--sidebar-item-active':  'rgba(234,108,10,0.2)',
-  '--sidebar-item-hover':   'rgba(255,235,210,0.05)',
+  '--sidebar-item-active':  'rgba(249,115,22,0.18)',
+  '--sidebar-item-hover':   'rgba(244,238,232,0.05)',
 
-  '--s-green-bg':   'rgba(22,101,52,0.2)',  '--s-green-text':  '#4ADE80',
-  '--s-yellow-bg':  'rgba(146,64,14,0.2)',  '--s-yellow-text': '#FCD34D',
-  '--s-red-bg':     'rgba(194,65,12,0.2)',  '--s-red-text':    '#FB923C',
-  '--s-blue-bg':    'rgba(194,65,12,0.15)', '--s-blue-text':   '#FDBA74',
-  '--s-gray-bg':    'rgba(107,79,53,0.2)',  '--s-gray-text':   '#C49060',
-  '--s-purple-bg':  'rgba(107,33,168,0.2)', '--s-purple-text': '#C084FC',
+  '--s-green-bg':   'rgba(34,197,94,0.14)',   '--s-green-text':  '#4ADE80',
+  '--s-yellow-bg':  'rgba(234,179,8,0.14)',   '--s-yellow-text': '#FCD34D',
+  '--s-red-bg':     'rgba(239,68,68,0.14)',   '--s-red-text':    '#FB923C',
+  '--s-blue-bg':    'rgba(249,115,22,0.13)',  '--s-blue-text':   '#FDBA74',
+  '--s-gray-bg':    'rgba(168,162,158,0.14)', '--s-gray-text':   '#A8A29E',
+  '--s-purple-bg':  'rgba(168,85,247,0.15)',  '--s-purple-text': '#C084FC',
 
   '--shadow-xs': '0 1px 2px rgba(0,0,0,0.4)',
   '--shadow-sm': '0 1px 3px rgba(0,0,0,0.5), 0 1px 2px rgba(0,0,0,0.4)',
