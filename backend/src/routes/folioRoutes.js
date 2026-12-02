@@ -25,6 +25,8 @@ import {
   openShift,
   closeShift,
   downloadReceipt,
+  downloadInvoice,
+  downloadInvoiceByReservation,
 } from '../controllers/folioController.js';
 
 const router = Router();
@@ -37,6 +39,12 @@ router.get('/open', requirePermission(PERMISSIONS.BILLING.READ), getOpenFolios);
 router.get('/reservation/:reservationId',
   requirePermission(PERMISSIONS.BILLING.READ),
   getFolioByReservation
+);
+
+// GET  /api/v1/folio/reservation/:reservationId/invoice — invoice PDF, settled or not
+router.get('/reservation/:reservationId/invoice',
+  requirePermission(PERMISSIONS.BILLING.READ),
+  downloadInvoiceByReservation
 );
 
 // GET  /api/v1/folio/:id
@@ -77,6 +85,12 @@ router.patch('/:id/payments/:paymentId/refund',
   requirePermission(PERMISSIONS.BILLING.VOID),
   validate(refundPaymentSchema),
   refundPayment
+);
+
+// GET  /api/v1/folio/:id/invoice — invoice PDF, settled or not
+router.get('/:id/invoice',
+  requirePermission(PERMISSIONS.BILLING.READ),
+  downloadInvoice
 );
 
 // GET  /api/v1/folio/:id/receipt  — download PDF receipt

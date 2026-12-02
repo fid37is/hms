@@ -6,6 +6,7 @@
   import { RESERVATION_STATUS, ROOM_STATUS } from '../config/constants.js';
   import { randomUUID }           from 'crypto';
   import { calcDiscount, discountLabel, priceStay, resolveRatePlan } from './pricingService.js';
+  import { recalcFolioTotals as recalcAndSyncFolio } from './folioService.js';
 
   const getNightCount = (checkIn, checkOut) =>
     Math.ceil((new Date(checkOut) - new Date(checkIn)) / (1000 * 60 * 60 * 24));
@@ -504,12 +505,13 @@
       };
     }
 
-    if (folio?.balance > 0)
-      throw new AppError(`Outstanding balance of ${folio.balance} must be settled before check-out.`, 409);
+    // A guest may leave with the bill unsettled (e.g. the host who booked for them will clear it later).
+    // The folio then stays open so the payment can still be recorded, and an invoice can be printed.
+    const balanceDue = folio?.balance > 0 ? folio.balance : 0;
 
     const { data, error } = await supabase
       .from('reservations')
-      .update({ status: RESERVATION_STATUS.CHECKED_OUT, actual_check_out: new Date().toISOString(), payment_status: 'paid', ...openStayUpdate })
+      .update({ status: RESERVATION_STATUS.CHECKED_OUT, actual_check_out: new Date().toISOString(), payment_status: balanceDue > 0 ? 'pending' : 'paid', ...openStayUpdate })
       .eq('org_id', orgId).eq('id', id).select().single();
 
     if (error) throw new AppError('Failed to process check-out.', 500);
@@ -518,14 +520,16 @@
       await supabase.from('rooms').update({ status: ROOM_STATUS.DIRTY })
         .eq('org_id', orgId).eq('id', reservation.rooms.id);
 
-    if (folio)
+    if (folio && balanceDue === 0)
       await supabase.from('folios')
         .update({ status: 'closed', closed_at: new Date().toISOString(), closed_by: checkedOutBy })
         .eq('org_id', orgId).eq('id', folio.id);
 
-    auditUpdate(orgId, checkedOutBy, 'reservations', id, { status: 'checked_in' }, { status: 'checked_out' });
+    auditUpdate(orgId, checkedOutBy, 'reservations', id, { status: 'checked_in' }, { status: 'checked_out', ...(balanceDue > 0 ? { unsettled_balance: balanceDue } : {}) });
     return {
       ...data,
+      folio_id:    folio?.id || null,
+      balance_due: balanceDue,
       guest_name:  reservation.guests?.full_name,
       room_number: reservation.rooms?.number,
     };
@@ -759,17 +763,8 @@
   // ── Folio totals ─────────────────────────────────────────────────────────────
   // Recompute stored totals from the line items/payments so balance is right
   // whether or not a DB trigger also maintains it.
-  const recalcFolioTotals = async (orgId, folioId) => {
-    const [{ data: items }, { data: pays }] = await Promise.all([
-      supabase.from('folio_items').select('amount, is_voided').eq('org_id', orgId).eq('folio_id', folioId),
-      supabase.from('payments').select('amount, status').eq('org_id', orgId).eq('folio_id', folioId),
-    ]);
-    const charges  = (items || []).filter(i => !i.is_voided).reduce((s, i) => s + (i.amount || 0), 0);
-    const payments = (pays  || []).filter(p => p.status === 'completed').reduce((s, p) => s + (p.amount || 0), 0);
-    await supabase.from('folios')
-      .update({ total_charges: charges, total_payments: payments, balance: charges - payments })
-      .eq('org_id', orgId).eq('id', folioId);
-  };
+  // Delegates to folioService so the reservation's payment status / amount paid stay in sync.
+  const recalcFolioTotals = (orgId, folioId) => recalcAndSyncFolio(orgId, folioId);
 
   // ── Apply / change / remove a discount ───────────────────────────────────────
   // Works on confirmed reservations (just updates the booking) and on checked-in

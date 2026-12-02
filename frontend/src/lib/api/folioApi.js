@@ -1,4 +1,5 @@
 import api from '../axios';
+import toast from 'react-hot-toast';
 export const getFolioByReservation = (resId) => api.get(`/folio/reservation/${resId}`);
 export const getFolioById          = (id)    => api.get(`/folio/${id}`);
 export const getFolioSummary       = (id)    => api.get(`/folio/${id}/summary`);
@@ -9,3 +10,21 @@ export const refundPayment         = (id, payId, d) => api.patch(`/folio/${id}/p
 export const openShift             = (d)    => api.post('/folio/shift/open', d);
 export const closeShift            = (d)    => api.post('/folio/shift/close', d);
 export const getOpenFolios      = (params) => api.get('/folio/open', { params });
+// Opens the invoice PDF in a new tab so it can be printed or saved and sent on.
+// Works for settled and unsettled bills. Pass { folioId } or { reservationId }.
+export const printInvoice = async ({ folioId, reservationId }) => {
+  const url = folioId ? `/folio/${folioId}/invoice` : `/folio/reservation/${reservationId}/invoice`;
+  const win = window.open('', '_blank'); // open synchronously so the popup isn't blocked
+  try {
+    const res = await api.get(url, { responseType: 'blob' });
+    const blobUrl = URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
+    if (win) win.location.href = blobUrl;
+    else { const a = document.createElement('a'); a.href = blobUrl; a.download = 'invoice.pdf'; a.click(); }
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 120000);
+  } catch (e) {
+    if (win) win.close();
+    let msg = 'Could not generate invoice';
+    try { msg = JSON.parse(await e.response.data.text()).message || msg; } catch { /* keep default */ }
+    toast.error(msg);
+  }
+};

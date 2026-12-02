@@ -2,8 +2,9 @@ import { useState, useEffect, useRef } from 'react';
 import SlidePanel from '../../components/shared/SlidePanel';
 import { usePanelLayout }             from '../../hooks/usePanelLayout';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Plus, Search, ChevronUp, ChevronDown, CreditCard } from 'lucide-react';
+import { Plus, Search, ChevronUp, ChevronDown, CreditCard, FileText } from 'lucide-react';
 import * as resApi        from '../../lib/api/reservationApi';
+import { printInvoice }   from '../../lib/api/folioApi';
 import DataTable          from '../../components/shared/DataTable';
 import StatusBadge        from '../../components/shared/StatusBadge';
 import ConfirmDialog      from '../../components/shared/ConfirmDialog';
@@ -79,6 +80,8 @@ function MoreMenu({ r, onMarkPaid, onCancel }) {
   }, []);
 
   const canMarkPaid = ['pending','pending_transfer'].includes(r.payment_status) && r.payment_method !== 'on_arrival';
+  const canCancel   = r.status === 'confirmed';                       // a checked-in guest is checked out, not cancelled
+  const canInvoice  = ['checked_in','checked_out'].includes(r.status); // a folio exists from check-in onwards
 
   return (
     <div ref={ref} style={{ position: 'relative' }}>
@@ -106,14 +109,26 @@ function MoreMenu({ r, onMarkPaid, onCancel }) {
               <CreditCard size={11} /> Mark as Paid
             </button>
           )}
-          <button
-            onClick={e => { e.stopPropagation(); setOpen(false); onCancel(); }}
-            className="w-full text-left px-3 py-2 text-xs rounded-md"
-            style={{ color: 'var(--s-red-text)' }}
-            onMouseEnter={e => e.currentTarget.style.backgroundColor = 'var(--s-red-bg)'}
-            onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
-            Cancel
-          </button>
+          {canInvoice && (
+            <button
+              onClick={e => { e.stopPropagation(); setOpen(false); printInvoice({ reservationId: r.id }); }}
+              className="w-full text-left px-3 py-2 text-xs rounded-md flex items-center gap-2"
+              style={{ color: 'var(--text-base)' }}
+              onMouseEnter={e => e.currentTarget.style.backgroundColor = 'var(--bg-subtle)'}
+              onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
+              <FileText size={11} /> Print Invoice
+            </button>
+          )}
+          {canCancel && (
+            <button
+              onClick={e => { e.stopPropagation(); setOpen(false); onCancel(); }}
+              className="w-full text-left px-3 py-2 text-xs rounded-md"
+              style={{ color: 'var(--s-red-text)' }}
+              onMouseEnter={e => e.currentTarget.style.backgroundColor = 'var(--s-red-bg)'}
+              onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
+              Cancel
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -238,7 +253,7 @@ export default function ReservationsPage() {
     { key: 'actions', label: '', width: '150px',
       render: r => {
         const isOpen = panel?.res?.id === r.id;
-        const showMore = ['confirmed','checked_in'].includes(r.status);
+        const showMore = ['confirmed','checked_in','checked_out'].includes(r.status);
         return (
           <div className="flex items-center justify-end gap-1.5">
             {!isOpen && r.status === 'confirmed' && (
@@ -299,7 +314,14 @@ export default function ReservationsPage() {
             <CreditCard size={11} /> Mark Paid
           </button>
         )}
-        {['confirmed','checked_in'].includes(r.status) && (
+        {['checked_in','checked_out'].includes(r.status) && (
+          <button onClick={() => printInvoice({ reservationId: r.id })}
+            className="text-xs px-3 py-1.5 rounded-md flex items-center gap-1"
+            style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-base)' }}>
+            <FileText size={11} /> Invoice
+          </button>
+        )}
+        {r.status === 'confirmed' && (
           <button onClick={() => setCancel(r)}
             className="text-xs px-3 py-1.5 rounded-md"
             style={{ backgroundColor: 'var(--s-red-bg)', color: 'var(--s-red-text)' }}>

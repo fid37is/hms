@@ -3,7 +3,7 @@
 import * as folioService from '../services/folioService.js';
 import { sendSuccess, sendCreated } from '../utils/response.js';
 import { getConfig } from '../services/configService.js';
-import { generateFolioReceipt } from '../utils/generatePDF.js';
+import { generateFolioReceipt, generateFolioInvoice } from '../utils/generatePDF.js';
 
 export const getFolioByReservation = async (req, res, next) => {
   try {
@@ -91,5 +91,30 @@ export const downloadReceipt = async (req, res, next) => {
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     doc.pipe(res);
     doc.end();
+  } catch (err) { next(err); }
+};
+
+// Streams the invoice PDF (paid or unpaid). ?download=1 forces a download; default opens inline so it can be printed.
+const sendInvoice = async (req, res, folio) => {
+  const config = await getConfig(req.orgId);
+  const doc = generateFolioInvoice(folio, config);
+  const filename = `invoice-${folio.folio_no || folio.id}.pdf`;
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `${req.query.download ? 'attachment' : 'inline'}; filename="${filename}"`);
+  doc.pipe(res);
+  doc.end();
+};
+
+export const downloadInvoice = async (req, res, next) => {
+  try {
+    const folio = await folioService.getFolioById(req.orgId, req.params.id);
+    await sendInvoice(req, res, folio);
+  } catch (err) { next(err); }
+};
+
+export const downloadInvoiceByReservation = async (req, res, next) => {
+  try {
+    const folio = await folioService.getFolioByReservation(req.orgId, req.params.reservationId);
+    await sendInvoice(req, res, folio);
   } catch (err) { next(err); }
 };
