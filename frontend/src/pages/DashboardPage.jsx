@@ -375,7 +375,7 @@ function RecentReservations({ reservations = [] }) {
                   {r.guests?.name || 'Guest'}
                 </p>
                 <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                  Room {r.rooms?.number} · {r.check_in_date} → {r.check_out_date}
+                  Room {r.rooms?.number} · {r.check_in_date} → {r.check_out_date || 'open'}
                 </p>
               </div>
               <span className="text-xs px-2 py-0.5 rounded-full flex-shrink-0 ml-2 font-medium"

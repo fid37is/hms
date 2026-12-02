@@ -29,7 +29,8 @@ export default function RoomPicker({
   excludeRoomId = null,
   ratePlan = null, onRatePlanChange = null,
 }) {
-  const datesValid = !!(checkIn && checkOut && new Date(checkOut) > new Date(checkIn));
+  // Check-out is optional: a blank check-out is an open stay with no set end date
+  const datesValid = !!(checkIn && (!checkOut || new Date(checkOut) > new Date(checkIn)));
 
   const { data: rooms = NO_ROOMS, isFetching } = useQuery({
     queryKey: ['rooms-available', checkIn, checkOut],
@@ -48,7 +49,7 @@ export default function RoomPicker({
   // A stay that covers today needs a room that is physically ready right now.
   // Past-only (back-dated) and future stays are judged by date conflicts alone.
   const today       = localToday();
-  const arrivingNow = !!checkIn && !!checkOut && checkIn <= today && checkOut > today;
+  const arrivingNow = !!checkIn && checkIn <= today && (!checkOut || checkOut > today);
   const availableRooms = useMemo(
     () => rooms.filter(r =>
       r.id !== excludeRoomId &&
@@ -83,7 +84,7 @@ export default function RoomPicker({
   if (!datesValid) {
     return (
       <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-        Choose check-in and check-out dates to see available rooms.
+        Choose a check-in date to see available rooms (add a check-out date if you know it).
       </p>
     );
   }

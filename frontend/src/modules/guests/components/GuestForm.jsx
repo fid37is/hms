@@ -4,7 +4,7 @@ import * as guestApi from '../../../lib/api/guestApi';
 import * as resApi   from '../../../lib/api/reservationApi';
 import RoomPicker    from '../../reservations/components/RoomPicker';
 import DiscountFields from '../../reservations/components/DiscountFields';
-import BackdateNotice from '../../reservations/components/BackdateNotice';
+import BackdateNotice, { BackdateBanner } from '../../reservations/components/BackdateNotice';
 import { classifyStay } from '../../../utils/backdate';
 import { effectiveRate, discountFromForm, discountPayload, NO_DISCOUNT } from '../../../utils/pricing';
 import { formatCurrency } from '../../../utils/format';
@@ -123,7 +123,9 @@ export default function GuestForm({ guest, onSuccess, onClose }) {
     : 0;
   const rate           = room ? effectiveRate(room, ratePlan) : 0;
   const gross          = rate * Math.max(nights, 0);
-  const discountAmount = discountFromForm(gross, discount);
+  // A rate plan's price already is the discount: no extra discount on top of it
+  const discountAmount = ratePlan ? 0 : discountFromForm(gross, discount);
+  const standardRate   = room?.room_types?.base_rate || 0;
   const total          = gross - discountAmount;
   const missingReason  = discountAmount > 0 && !discount.reason.trim();
   const kind          = classifyStay(stay.check_in_date, stay.check_out_date);
@@ -153,7 +155,7 @@ export default function GuestForm({ guest, onSuccess, onClose }) {
             guest_id:       createdGuestId.current,
             room_id:        room.id,
             check_in_date:  stay.check_in_date,
-            check_out_date: stay.check_out_date,
+            check_out_date: stay.check_out_date || null,
             adults:         Number(stay.adults)   || 1,
             children:       Number(stay.children) || 0,
             rate_per_night: rate,
@@ -161,7 +163,7 @@ export default function GuestForm({ guest, onSuccess, onClose }) {
             paid_amount:    Math.round((Number(past.paid) || 0) * 100),
             payment_method: past.method,
             ...(ratePlan ? { rate_plan_id: ratePlan.id } : {}),
-            ...discountPayload(discount),
+            ...(ratePlan ? {} : discountPayload(discount)),
           });
           return { type: 'backdated', kind, room: room.number, data: r.data.data };
         }
@@ -170,13 +172,13 @@ export default function GuestForm({ guest, onSuccess, onClose }) {
           guest_id:       createdGuestId.current,
           room_id:        room.id,
           check_in_date:  stay.check_in_date,
-          check_out_date: stay.check_out_date,
+          check_out_date: stay.check_out_date || null,
           adults:         Number(stay.adults)   || 1,
           children:       Number(stay.children) || 0,
           rate_per_night: rate,
           booking_source: 'walk_in',
           ...(ratePlan ? { rate_plan_id: ratePlan.id } : {}),
-          ...discountPayload(discount),
+          ...(ratePlan ? {} : discountPayload(discount)),
         });
 
         // 3) optionally check straight in (payment can be settled on the folio)
@@ -338,17 +340,23 @@ export default function GuestForm({ guest, onSuccess, onClose }) {
                     value={stay.check_in_date}
                     onChange={e => {
                       setStayF(e);
-                      if (stay.check_out_date <= e.target.value) {
+                      if (stay.check_out_date && stay.check_out_date <= e.target.value) {
                         const d = new Date(e.target.value); d.setDate(d.getDate() + 1);
                         setStay(p => ({ ...p, check_in_date: e.target.value, check_out_date: toISODate(d) }));
                       }
                     }} />
                 </Field>
-                <Field label="Check-out *" htmlFor="gf-cout">
-                  <input id="gf-cout" name="check_out_date" type="date" className="input" required
+                <Field label="Check-out" htmlFor="gf-cout">
+                  <input id="gf-cout" name="check_out_date" type="date" className="input"
                     min={stay.check_in_date || todayStr()} value={stay.check_out_date} onChange={setStayF} />
                 </Field>
               </Row>
+
+              <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                Leave check-out blank if the guest has no set departure — nights are charged daily until check-out.
+              </p>
+
+              <BackdateBanner kind={kind} />
 
               <Row>
                 <Field label="Adults" htmlFor="gf-adults">
@@ -365,11 +373,13 @@ export default function GuestForm({ guest, onSuccess, onClose }) {
                 checkIn={stay.check_in_date} checkOut={stay.check_out_date}
                 typeId={typeId} onTypeChange={setTypeId}
                 roomId={room?.id || ''} onRoomChange={(id, r) => setRoom(r)}
-                ratePlan={ratePlan} onRatePlanChange={setRatePlan}
+                ratePlan={ratePlan}
+                onRatePlanChange={p => { setRatePlan(p); if (p) setDiscount({ ...NO_DISCOUNT }); }}
               />
 
               {room && gross > 0 && (
-                <DiscountFields gross={gross} value={discount} onChange={setDiscount} />
+                <DiscountFields gross={gross} value={discount} onChange={setDiscount}
+                  ratePlan={ratePlan} standardRate={standardRate} planRate={rate} />
               )}
 
               {room && total > 0 && (

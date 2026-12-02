@@ -4,10 +4,13 @@ import Joi from 'joi';
 
 export const createReservationSchema = Joi.object({
   guest_id:         Joi.string().uuid().required(),
+  // Add this room to the booking group of an existing reservation (same guest)
+  group_with:       Joi.string().uuid().optional().allow(null, ''),
   room_id:          Joi.string().uuid().optional().allow(null),
   room_type_id:     Joi.string().uuid().optional().allow(null),
   check_in_date:    Joi.date().iso().required(),
-  check_out_date:   Joi.date().iso().greater(Joi.ref('check_in_date')).required().messages({
+  // Optional: leave blank for an open stay (no set check-out; nights are charged daily until the guest leaves)
+  check_out_date:   Joi.date().iso().greater(Joi.ref('check_in_date')).optional().allow(null, '').messages({
     'date.greater': 'Check-out date must be after check-in date.',
   }),
   adults:           Joi.number().integer().min(1).default(1),
@@ -18,8 +21,10 @@ export const createReservationSchema = Joi.object({
   discount_type:    Joi.string().valid('percent', 'fixed').optional().allow(null, ''),
   discount_value:   Joi.number().min(0).optional().allow(null, ''),
   discount_reason:  Joi.string().trim().max(300).optional().allow('', null),
+  // 'online' is excluded: staff-created reservations can't claim the website channel.
+  // The public booking flow sets it itself and does not go through this schema.
   booking_source:   Joi.string()
-    .valid('walk_in', 'phone', 'online', 'ota_booking_com', 'ota_expedia', 'corporate', 'referral')
+    .valid('walk_in', 'phone', 'ota_booking_com', 'ota_expedia', 'corporate', 'referral')
     .default('walk_in'),
   special_requests: Joi.string().trim().optional().allow('', null),
   notes:            Joi.string().trim().optional().allow('', null),
@@ -37,6 +42,8 @@ export const updateReservationSchema = Joi.object({
   booking_source:   Joi.string()
     .valid('walk_in', 'phone', 'online', 'ota_booking_com', 'ota_expedia', 'corporate', 'referral')
     .optional(),
+  // Room in a booking group settled on its own instead of with the group bill
+  pay_separately:   Joi.boolean().optional(),
   special_requests: Joi.string().trim().optional().allow('', null),
   notes:            Joi.string().trim().optional().allow('', null),
 });
@@ -68,4 +75,21 @@ export const backdatedReservationSchema = createReservationSchema.keys({
   room_id:        Joi.string().uuid().required(),
   paid_amount:    Joi.number().integer().min(0).default(0),          // kobo already received
   payment_method: Joi.string().valid('cash', 'card', 'bank_transfer', 'mobile_money', 'other').default('cash'),
+});
+
+// Owner / no-charge use: the room is blocked out as in use from today, nothing is billed.
+export const ownerUseSchema = Joi.object({
+  guest_id:       Joi.string().uuid().required(),
+  room_id:        Joi.string().uuid().required(),
+  check_out_date: Joi.date().iso().optional().allow(null, ''),
+  adults:         Joi.number().integer().min(1).default(1),
+  children:       Joi.number().integer().min(0).default(0),
+  notes:          Joi.string().trim().max(500).optional().allow('', null),
+});
+
+// One payment for every room in a group (shared out across the rooms' folios)
+export const groupPaymentSchema = Joi.object({
+  amount: Joi.number().integer().min(1).required(),
+  method: Joi.string().valid('cash', 'card', 'bank_transfer', 'mobile_money').required(),
+  notes:  Joi.string().trim().optional().allow('', null),
 });

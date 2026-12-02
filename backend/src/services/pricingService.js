@@ -33,6 +33,10 @@ export const calcDiscount = (gross, type, value) => {
  * `discount` may be { discount_type, discount_value }; for 'fixed' discounts the
  * stored amount is honoured (capped at gross) so edits to dates never inflate it.
  */
+/** Short label for a discount, used on folio lines: "10%" / "fixed", plus the reason. */
+export const discountLabel = (type, value, reason) =>
+  `${type === 'percent' ? `${value}%` : 'fixed'}${reason ? `: ${String(reason).trim()}` : ''}`;
+
 export const priceStay = ({ rate, nights, discount_type = null, discount_value = null }) => {
   const gross  = (Number(rate) || 0) * Math.max(0, Number(nights) || 0);
   const amount = calcDiscount(gross, discount_type, discount_value);

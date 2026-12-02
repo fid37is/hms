@@ -61,6 +61,34 @@ export const createBackdatedReservation = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+export const createOwnerUse = async (req, res, next) => {
+  try {
+    const data = await reservationService.createOwnerUse(req.orgId, req.body, req.user.sub);
+    notify(req.app, {
+      orgId: req.orgId,
+      type:  'checkin',
+      title: 'Room Marked In Use',
+      body:  `Room ${data.room_number || '—'} marked in use (no charge) for ${data.guest_name || 'guest'}`,
+      link:  '/reservations',
+    });
+    return sendCreated(res, data, 'Room marked in use — no charge.');
+  } catch (err) { next(err); }
+};
+
+export const getReservationGroup = async (req, res, next) => {
+  try {
+    const data = await reservationService.getGroup(req.orgId, req.params.id);
+    return sendSuccess(res, data, 'Booking group retrieved.');
+  } catch (err) { next(err); }
+};
+
+export const payReservationGroup = async (req, res, next) => {
+  try {
+    const data = await reservationService.payGroup(req.orgId, req.params.id, req.body, req.user.sub);
+    return sendSuccess(res, data, 'Group payment recorded.');
+  } catch (err) { next(err); }
+};
+
 export const updateReservation = async (req, res, next) => {
   try {
     const data = await reservationService.updateReservation(req.orgId, req.params.id, req.body);

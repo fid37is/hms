@@ -55,7 +55,8 @@ function InfoRow({ icon: Icon, label, value }) {
 function ReservationCard({ res, onSelect }) {
   const s = STATUS_STYLES[res.status] || STATUS_STYLES.confirmed;
   const isActive = res.status === 'checked_in';
-  const nights = Math.max(1, Math.round((new Date(res.check_out_date) - new Date(res.check_in_date)) / 86400000));
+  const isOpenStay = !res.check_out_date;
+  const nights = isOpenStay ? null : Math.max(1, Math.round((new Date(res.check_out_date) - new Date(res.check_in_date)) / 86400000));
   return (
     <div className="rounded-xl overflow-hidden cursor-pointer"
       style={{ border: isActive ? '1.5px solid var(--s-green-text)' : '1px solid var(--border-soft)', backgroundColor: isActive ? 'var(--s-green-bg)' : 'var(--bg-subtle)' }}
@@ -93,7 +94,7 @@ function ReservationCard({ res, onSelect }) {
           </div>
           <div className="flex-1 flex items-center gap-1">
             <div className="flex-1 h-px" style={{ backgroundColor:'var(--border-base)' }} />
-            <span className="text-xs" style={{ color:'var(--text-muted)' }}>{nights}n</span>
+            <span className="text-xs" style={{ color:'var(--text-muted)' }}>{isOpenStay ? 'open' : `${nights}n`}</span>
             <div className="flex-1 h-px" style={{ backgroundColor:'var(--border-base)' }} />
           </div>
           <div className="text-center">
@@ -240,7 +241,7 @@ export default function GuestProfilePage() {
                     <div className="w-2 h-2 rounded-full bg-white animate-pulse flex-shrink-0" />
                     <div className="flex-1 min-w-0">
                       <p className="text-xs font-semibold text-white">Checked in · Room {currentStay.rooms?.number || '—'}</p>
-                      <p className="text-xs text-white/70">Checks out {formatDate(currentStay.check_out_date)}</p>
+                      <p className="text-xs text-white/70">{currentStay.check_out_date ? `Checks out ${formatDate(currentStay.check_out_date)}` : 'Open stay — no check-out date'}</p>
                     </div>
                     <ChevronRight size={14} color="white" className="flex-shrink-0 opacity-70" />
                   </button>

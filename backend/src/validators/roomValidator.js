@@ -4,7 +4,7 @@ import Joi from 'joi';
 
 export const createRoomTypeSchema = Joi.object({
   name:          Joi.string().trim().required(),
-  description:   Joi.string().trim().optional().allow(''),
+  description:   Joi.string().trim().optional().allow('', null),
   base_rate:     Joi.number().integer().min(0).required(), // in kobo
   max_occupancy: Joi.number().integer().min(1).default(2),
   amenities:     Joi.array().items(Joi.string()).default([]),
@@ -13,7 +13,7 @@ export const createRoomTypeSchema = Joi.object({
 
 export const updateRoomTypeSchema = Joi.object({
   name:          Joi.string().trim().optional(),
-  description:   Joi.string().trim().optional().allow(''),
+  description:   Joi.string().trim().optional().allow('', null),
   base_rate:     Joi.number().integer().min(0).optional(),
   max_occupancy: Joi.number().integer().min(1).optional(),
   amenities:     Joi.array().items(Joi.string()).optional(),
@@ -71,7 +71,7 @@ export const blockRoomSchema = Joi.object({
 
 export const availabilitySchema = Joi.object({
   check_in:  Joi.date().iso().required(),
-  check_out: Joi.date().iso().greater(Joi.ref('check_in')).required().messages({
+  check_out: Joi.date().iso().greater(Joi.ref('check_in')).optional().allow(null, '').messages({
     'date.greater': 'Check-out date must be after check-in date.',
   }),
   type_id: Joi.string().uuid().optional(),
