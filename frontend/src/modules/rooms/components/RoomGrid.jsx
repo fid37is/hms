@@ -1,5 +1,13 @@
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { formatCurrency } from '../../../utils/format';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { UserPlus, Sparkles, Wrench, Pencil } from 'lucide-react';
+import toast from 'react-hot-toast';
+import * as roomApi from '../../../lib/api/roomApi';
+import * as hkApi   from '../../../lib/api/housekeepingApi';
+import * as maintApi from '../../../lib/api/maintenanceApi';
+import ConfirmDialog from '../../../components/shared/ConfirmDialog';
+import { formatRatePerNight } from '../../../utils/format';
 
 // Status line shown top-right of each card, e.g. "Available · Clean"
 function statusInfo(room, hasUpcoming) {
@@ -26,13 +34,9 @@ const TONES = {
 const fmtDate = (d) => d ? new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '';
 const fmtTime = (t) => t || '';
 
-// Bed size is not stored yet. The cell stays in the layout and fills in
-// automatically if `bed_type` is ever added to rooms or room_types.
-const getBed = (room) => room.bed_type || room.room_types?.bed_type || null;
-
 function StripCell({ label, value }) {
   return (
-    <div className="px-2 py-2 min-w-0 text-center" style={{ borderRight: '1px solid var(--border-soft)' }}>
+    <div className="px-2 py-1.5 min-w-0 text-center" style={{ borderRight: '1px solid var(--border-soft)' }}>
       <p className="text-[10px] uppercase tracking-wider truncate" style={{ color: 'var(--text-muted)' }}>{label}</p>
       <p className="text-xs font-medium truncate mt-0.5" style={{ color: 'var(--text-base)' }}>{value}</p>
     </div>
@@ -41,7 +45,7 @@ function StripCell({ label, value }) {
 
 function Row({ label, children }) {
   return (
-    <div className="flex items-baseline gap-2 h-5 min-w-0">
+    <div className="flex items-baseline gap-2 h-[18px] min-w-0">
       <span className="text-xs w-12 flex-shrink-0" style={{ color: 'var(--text-muted)' }}>{label}</span>
       <span className="text-xs truncate min-w-0" style={{ color: 'var(--text-base)' }}>{children}</span>
     </div>
@@ -50,6 +54,51 @@ function Row({ label, children }) {
 
 function RoomCard({ room, onView, onEdit }) {
   const navigate = useNavigate();
+  const qc       = useQueryClient();
+  const [confirm, setConfirm] = useState(null); // 'housekeeping' | 'maintenance'
+
+  const refresh = () => { qc.invalidateQueries(['rooms']); qc.invalidateQueries(['rooms-available']); };
+
+  // Housekeeping: room -> dirty + a cleaning task on the Housekeeping page
+  const sendToHousekeeping = useMutation({
+    mutationFn: async () => {
+      if (room.status !== 'dirty') await roomApi.updateRoomStatus(room.id, { status: 'dirty' });
+      await hkApi.createTask({ room_id: room.id, task_type: 'checkout_clean', priority: 'normal' });
+    },
+    onSuccess: () => {
+      refresh(); qc.invalidateQueries(['hk-tasks']);
+      toast.success(`Room ${room.number} marked dirty — cleaning task created`);
+      setConfirm(null);
+    },
+    onError: (e) => { refresh(); toast.error(e.response?.data?.message || 'Failed'); setConfirm(null); },
+  });
+
+  // Maintenance: room -> maintenance + a work order on the Maintenance page
+  const sendToMaintenance = useMutation({
+    mutationFn: async () => {
+      await maintApi.createWO({
+        title:       `Room ${room.number} maintenance`,
+        description: `Room ${room.number} reported for maintenance`,
+        room_id:     room.id,
+        category:    'general',
+        priority:    'normal',
+      });
+      await roomApi.updateRoomStatus(room.id, { status: 'maintenance' });
+    },
+    onSuccess: () => {
+      refresh(); qc.invalidateQueries(['work-orders']);
+      toast.success(`Room ${room.number} set to maintenance — work order created`);
+      setConfirm(null);
+      navigate('/maintenance');
+    },
+    onError: (e) => { refresh(); toast.error(e.response?.data?.message || 'Failed'); setConfirm(null); },
+  });
+
+  const hasUpcoming    = !!room.upcoming_reservation;
+  const canAssign      = ['available', 'clean'].includes(room.status) && !room.is_blocked && !hasUpcoming;
+  const canHousekeep   = room.status === 'dirty';          // clean, reserved and occupied rooms don't need it
+  const canMaintenance = room.status !== 'maintenance';    // anything can break, even with a guest in
+  const busy           = sendToHousekeeping.isPending || sendToMaintenance.isPending;
   const upcoming = room.upcoming_reservation;
   const current  = room.current_reservation;
   const status   = statusInfo(room, !!upcoming && ['available', 'clean'].includes(room.status));
@@ -58,32 +107,32 @@ function RoomCard({ room, onView, onEdit }) {
   // Guest row
   const guest = current?.guest_name
     ? current.guest_name
-    : room.status === 'occupied' ? '—'
-    : '— (Vacant)';
+    : room.status === 'occupied' ? 'No name'
+    : 'Vacant';
 
   // Turn row: next movement for this room
-  let turn = '—';
+  let turn = 'Not yet';
   if (current?.check_out_date) {
-    turn = `Check-out ${fmtDate(current.check_out_date)}${current.guest_name ? ` (${current.guest_name})` : ''}`;
+    turn = `Check-out: ${fmtDate(current.check_out_date)}${current.guest_name ? ` (${current.guest_name})` : ''}`;
   } else if (upcoming) {
-    turn = `Check-in ${fmtDate(upcoming.check_in_date)}${upcoming.guest_name ? ` (${upcoming.guest_name})` : ''}`;
+    turn = `Check-in: ${fmtDate(upcoming.check_in_date)}${upcoming.guest_name ? ` (${upcoming.guest_name})` : ''}`;
   }
 
   // Notes row
   const notes = room.is_blocked
-    ? `Blocked — ${room.block_reason || 'No reason'}`
-    : (room.notes || '—');
+    ? `Blocked: ${room.block_reason || 'no reason'}`
+    : (room.notes || 'No notes');
 
   const stop = (fn) => (e) => { e.stopPropagation(); fn(); };
 
   return (
     <div
-      className="card room-card flex flex-col overflow-hidden cursor-pointer transition-shadow hover:shadow-md"
+      className="card flex flex-col overflow-hidden cursor-pointer transition-shadow hover:shadow-md"
       style={{ borderTop: `3px solid ${tone.color}` }}
       onClick={() => onView(room)}
     >
       {/* Header */}
-      <div className="flex items-center justify-between gap-2 px-3 pt-3 pb-3 flex-shrink-0">
+      <div className="flex items-center justify-between gap-2 px-3 pt-2.5 pb-2.5 flex-shrink-0">
         <p className="text-sm font-semibold truncate min-w-0" style={{ color: 'var(--text-base)' }}>
           Room {room.number}{room.room_types?.name ? ` · ${room.room_types.name}` : ''}
         </p>
@@ -94,33 +143,67 @@ function RoomCard({ room, onView, onEdit }) {
       </div>
 
       {/* Stats strip */}
-      <div className="grid grid-cols-4 flex-shrink-0"
+      <div className="grid grid-cols-3 flex-shrink-0"
         style={{ borderTop: '1px solid var(--border-soft)', borderBottom: '1px solid var(--border-soft)' }}>
         <StripCell label="Floor"  value={room.floor ?? 0} />
         <StripCell label="Max"    value={room.room_types?.max_occupancy ? `${room.room_types.max_occupancy} guests` : '—'} />
-        <StripCell label="Bed"    value={getBed(room) || '—'} />
-        <div className="px-2 py-2 min-w-0 text-center">
+        <div className="px-2 py-1.5 min-w-0 text-center">
           <p className="text-[10px] uppercase tracking-wider truncate" style={{ color: 'var(--text-muted)' }}>Rate</p>
           <p className="text-xs font-medium truncate mt-0.5 font-mono" style={{ color: 'var(--text-base)' }}>
-            {room.room_types?.base_rate ? formatCurrency(room.room_types.base_rate) : '—'}
+            {formatRatePerNight(room.room_types?.base_rate)}
           </p>
         </div>
       </div>
 
       {/* Detail rows */}
-      <div className="px-3 py-2.5 flex-1 min-h-0 space-y-0.5">
+      <div className="px-3 py-2 flex-1 min-h-0 space-y-0.5">
         <Row label="Guest">{guest}</Row>
         <Row label="Turn">{turn}</Row>
         <Row label="Notes">{notes}</Row>
       </div>
 
-      {/* Actions */}
-      <div className="card-actions px-3 pb-3 pt-2 flex-shrink-0"
-        style={{ borderTop: '1px solid var(--border-soft)' }}>
-        <button className="card-action-btn" onClick={stop(() => navigate('/reservations'))}>Assign Guest</button>
-        <button className="card-action-btn" onClick={stop(() => navigate('/housekeeping'))}>Housekeeping</button>
-        <button className="card-action-btn" onClick={stop(() => navigate('/maintenance'))}>Maintenance</button>
-        <button className="card-action-btn" onClick={stop(() => onEdit(room))}>Edit</button>
+      {/* Actions — these set room status, they are not page links */}
+      <div className="card-actions px-3 pb-2.5 pt-2 flex-shrink-0"
+        style={{ borderTop: '1px solid var(--border-soft)', display: 'flex', flexWrap: 'nowrap', gap: 6 }}>
+        <button style={{ flex: '1 1 0' }} className="card-action-btn" disabled={!canAssign || busy}
+          title="Assign guest"
+          onClick={stop(() => navigate('/reservations', { state: { newReservation: true, roomId: room.id } }))}>
+          <UserPlus size={11} /> Assign
+        </button>
+        <button style={{ flex: '1 1 0' }} className="card-action-btn" disabled={!canHousekeep || busy}
+          title="Housekeeping"
+          onClick={stop(() => setConfirm('housekeeping'))}>
+          <Sparkles size={11} /> HK
+        </button>
+        <button style={{ flex: '1 1 0' }} className="card-action-btn" disabled={!canMaintenance || busy}
+          title="Maintenance"
+          onClick={stop(() => setConfirm('maintenance'))}>
+          <Wrench size={11} /> Maintain
+        </button>
+        <button style={{ flex: '1 1 0' }} className="card-action-btn" title="Edit" onClick={stop(() => onEdit(room))}>
+          <Pencil size={11} /> Edit
+        </button>
+      </div>
+
+      <div onClick={e => e.stopPropagation()}>
+        <ConfirmDialog
+          open={confirm === 'housekeeping'}
+          onClose={() => setConfirm(null)}
+          onConfirm={() => sendToHousekeeping.mutate()}
+          title={`Send Room ${room.number} to housekeeping?`}
+          message="The room will be marked dirty and a cleaning task will be added to the Housekeeping page."
+          confirmLabel={sendToHousekeeping.isPending ? 'Working…' : 'Mark dirty'}
+        />
+        <ConfirmDialog
+          open={confirm === 'maintenance'}
+          onClose={() => setConfirm(null)}
+          onConfirm={() => sendToMaintenance.mutate()}
+          title={`Send Room ${room.number} to maintenance?`}
+          message={room.status === 'occupied'
+            ? 'The room will be set to maintenance and a work order added. The current guest will need to be moved.'
+            : 'The room will be set to maintenance and a work order will be added to the Maintenance page.'}
+          confirmLabel={sendToMaintenance.isPending ? 'Working…' : 'Set to maintenance'}
+        />
       </div>
     </div>
   );
@@ -145,7 +228,7 @@ export default function RoomGrid({ rooms, onView, onEdit }) {
             {floor === 0 ? 'Ground Floor' : `Floor ${floor}`}
           </p>
           <div className="grid gap-3"
-            style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 380px), 1fr))' }}>
+            style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 340px), 1fr))' }}>
             {rooms.filter(r => (r.floor ?? 0) === floor).map(room => (
               <RoomCard key={room.id} room={room} onView={onView} onEdit={onEdit} />
             ))}

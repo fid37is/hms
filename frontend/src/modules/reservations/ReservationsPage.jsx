@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import SlidePanel from '../../components/shared/SlidePanel';
 import { usePanelLayout }             from '../../hooks/usePanelLayout';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -139,6 +140,14 @@ export default function ReservationsPage() {
   const { isLocked } = useSubscriptionGate();
   const [panel,    setPanel]    = useState(null);
   const { contentStyle } = usePanelLayout(!!panel);
+  const routeLocation = useLocation();
+  const routeNavigate = useNavigate();
+  useEffect(() => {
+    if (routeLocation.state?.newReservation) {
+      setPanel({ type: 'new', roomId: routeLocation.state.roomId || null });
+      routeNavigate(routeLocation.pathname, { replace: true, state: null });
+    }
+  }, [routeLocation.state]);
   if (isLocked) return <SubscriptionPaywall />;
 
   const qc = useQueryClient();
@@ -196,7 +205,7 @@ export default function ReservationsPage() {
     if (!panel) return null;
     switch (panel.type) {
       case 'detail':   return <ReservationDetail reservation={panel.res} onAction={(type) => openPanel(type, panel.res)} />;
-      case 'new':      return <ReservationForm onSuccess={onDone} onClose={closePanel} />;
+      case 'new':      return <ReservationForm initialRoomId={panel.roomId} onSuccess={onDone} onClose={closePanel} />;
       case 'checkin':  return <CheckInForm reservation={panel.res} onSuccess={onDone} onClose={closePanel} />;
       case 'checkout': return <CheckOutForm reservation={panel.res} onSuccess={onDone} onExtend={() => openPanel(panel.res.check_out_date ? 'extend' : 'setcheckout', panel.res)} />;
       case 'extend':   return <ExtendStayForm reservation={panel.res} onSuccess={onDone} onClose={closePanel} />;

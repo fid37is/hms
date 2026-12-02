@@ -71,3 +71,14 @@ export const statusColor = (status) => {
   };
   return map[status] || 'bg-gray-100 text-gray-700';
 };
+
+
+// Short nightly rate for compact cards: 3000000 kobo -> "₦30k/night", 3250000 -> "₦32.5k/night"
+export const formatRatePerNight = (kobo) => {
+  if (kobo == null || !Number(kobo)) return '—';
+  const n = Number(kobo) / 100;
+  const trim = (x) => String(Math.round(x * 10) / 10).replace(/\.0$/, '');
+  if (n >= 1_000_000) return `₦${trim(n / 1_000_000)}M/night`;
+  if (n >= 1_000)     return `₦${trim(n / 1_000)}k/night`;
+  return `₦${trim(n)}/night`;
+};

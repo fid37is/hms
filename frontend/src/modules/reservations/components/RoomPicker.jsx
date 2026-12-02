@@ -1,4 +1,4 @@
-import { useMemo, useEffect } from 'react';
+import { useMemo, useEffect, useRef } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Tag } from 'lucide-react';
 import * as roomApi from '../../../lib/api/roomApi';
@@ -28,7 +28,9 @@ export default function RoomPicker({
   roomId, onRoomChange,
   excludeRoomId = null,
   ratePlan = null, onRatePlanChange = null,
+  initialRoomId = null,   // pre-select this room once availability loads (e.g. from a room card)
 }) {
+  const preselected = useRef(false);
   // Check-out is optional: a blank check-out is an open stay with no set end date
   const datesValid = !!(checkIn && (!checkOut || new Date(checkOut) > new Date(checkIn)));
 
@@ -80,6 +82,17 @@ export default function RoomPicker({
     else if (roomId && !availableRooms.some(r => r.id === roomId)) onRoomChange('', null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [availableRooms]);
+
+  // Pre-select a room handed in by the caller, once, as soon as it shows up as available
+  useEffect(() => {
+    if (!initialRoomId || preselected.current || isFetching) return;
+    const r = availableRooms.find(x => x.id === initialRoomId);
+    if (!r?.room_types?.id) return;
+    preselected.current = true;
+    onTypeChange(r.room_types.id);
+    onRoomChange(r.id, r);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [availableRooms, initialRoomId, isFetching]);
 
   if (!datesValid) {
     return (
