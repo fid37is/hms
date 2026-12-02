@@ -12,6 +12,8 @@ import ReservationDetail  from './components/ReservationDetail';
 import CheckInForm        from './components/CheckInForm';
 import CheckOutForm       from './components/CheckOutForm';
 import ExtendStayForm     from './components/ExtendStayForm';
+import ChangeRoomForm     from './components/ChangeRoomForm';
+import DiscountForm       from './components/DiscountForm';
 import { formatDate, formatCurrency } from '../../utils/format';
 import toast from 'react-hot-toast';
 import { useSubscriptionGate }    from '../../hooks/useSubscriptionGate';
@@ -172,7 +174,7 @@ export default function ReservationsPage() {
         : String(bv).localeCompare(String(av));
     });
 
-  const panelTitle = { new: 'New Reservation', detail: 'Reservation', checkin: 'Check In', checkout: 'Check Out', extend: 'Extend Stay' }[panel?.type] || '';
+  const panelTitle = { new: 'New Reservation', detail: 'Reservation', checkin: 'Check In', checkout: 'Check Out', extend: 'Extend Stay', changeroom: 'Change Room', discount: 'Discount' }[panel?.type] || '';
 
   const panelContent = () => {
     if (!panel) return null;
@@ -182,6 +184,8 @@ export default function ReservationsPage() {
       case 'checkin':  return <CheckInForm reservation={panel.res} onSuccess={onDone} onClose={closePanel} />;
       case 'checkout': return <CheckOutForm reservation={panel.res} onSuccess={onDone} onExtend={() => openPanel('extend', panel.res)} />;
       case 'extend':   return <ExtendStayForm reservation={panel.res} onSuccess={onDone} onClose={closePanel} />;
+      case 'discount':   return <DiscountForm reservation={panel.res} onSuccess={onDone} onClose={closePanel} />;
+      case 'changeroom': return <ChangeRoomForm reservation={panel.res} onSuccess={() => { onDone(); qc.invalidateQueries(['rooms']); qc.invalidateQueries(['rooms-available']); }} onClose={closePanel} />;
       default:         return null;
     }
   };

@@ -1,9 +1,12 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { AlertTriangle } from 'lucide-react';
 import * as resApi  from '../../../lib/api/reservationApi';
 import * as roomApi from '../../../lib/api/roomApi';
 import { formatDate, formatCurrency } from '../../../utils/format';
+import DiscountFields from './DiscountFields';
+import { useAuthStore } from '../../../store/authStore';
+import { discountFromForm, discountPayload, discountFormFromReservation } from '../../../utils/pricing';
 import toast from 'react-hot-toast';
 
 const PAYMENT_METHODS = ['cash', 'card', 'bank_transfer', 'mobile_money'];
@@ -15,6 +18,8 @@ export default function CheckInForm({ reservation: res, onSuccess, onClose }) {
   const [paidAmount,    setPaidAmount]    = useState('');
   const [paymentMethod, setPaymentMethod] = useState('cash');
   const [paymentNotes,  setPaymentNotes]  = useState('');
+  const canDiscount = useAuthStore(s => s.hasPermission('billing:discount'));
+  const [discount, setDiscount] = useState(() => discountFormFromReservation(res));
 
   // If check_out_date is in the past, default to today + original duration
   const originalNights = Math.ceil(
@@ -34,13 +39,25 @@ export default function CheckInForm({ reservation: res, onSuccess, onClose }) {
   // Always calculate nights from check_in_date to the (possibly adjusted) checkout date
   const effectiveCheckIn = today() > res.check_in_date ? today() : res.check_in_date;
   const nights   = Math.max(1, Math.ceil((new Date(checkOutDate) - new Date(effectiveCheckIn)) / 86400000));
-  const totalDue = res.rate_per_night * nights;
+  const grossDue       = res.rate_per_night * nights;
+  const discountAmount = discountFromForm(grossDue, discount);
+  const totalDue       = grossDue - discountAmount;          // net payable for the room
   const deposit    = res.deposit_paid ? (res.deposit_amount || 0) : 0;
   // User types in Naira — convert to kobo (* 100) for comparison against DB values
   const parsedPaid = paymentMode !== 'pay_later' ? (parseInt(paidAmount, 10) || 0) * 100 : 0;
   const balance    = totalDue - deposit - parsedPaid;
 
   const isDatesStale = res.check_in_date < today() || checkOutIsPast;
+
+  // 'Full payment' follows the discounted total as it changes
+  useEffect(() => {
+    if (paymentMode === 'full') setPaidAmount(String(Math.ceil(Math.max(0, totalDue - deposit) / 100)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [totalDue, deposit, paymentMode]);
+
+  const discountChanged =
+    canDiscount && JSON.stringify(discountPayload(discount)) !== JSON.stringify(discountPayload(discountFormFromReservation(res)));
+  const discountMissingReason = discountAmount > 0 && !discount.reason.trim();
 
   const { data: availableRooms } = useQuery({
     queryKey: ['rooms-available-checkin', effectiveCheckIn, checkOutDate, res.room_type_id],
@@ -62,6 +79,11 @@ export default function CheckInForm({ reservation: res, onSuccess, onClose }) {
     mutationFn: (d) => resApi.updateReservation(res.id, d),
   });
 
+  const applyDiscount = useMutation({
+    mutationFn: (d) => resApi.applyDiscount(res.id, d),
+    onError:    (e) => toast.error(e.response?.data?.message || 'Failed to apply discount'),
+  });
+
   const checkIn = useMutation({
     mutationFn: (payload) => resApi.checkIn(res.id, payload),
     onSuccess: () => { toast.success('Guest checked in'); onSuccess(); },
@@ -78,8 +100,16 @@ export default function CheckInForm({ reservation: res, onSuccess, onClose }) {
       await updateRes.mutateAsync({
         check_in_date:  effectiveCheckIn,
         check_out_date: checkOutDate,
-        total_amount:   totalDue,
       });
+    }
+    // Then apply a new/changed/removed discount so check-in posts the net charge
+    if (discountChanged) {
+      const p = discountPayload(discount);
+      await applyDiscount.mutateAsync(
+        p.discount_type
+          ? { discount_type: p.discount_type, discount_value: p.discount_value, reason: p.discount_reason }
+          : { discount_type: 'none' }
+      );
     }
     await checkIn.mutateAsync({
       payment_mode:   paymentMode,
@@ -98,8 +128,8 @@ export default function CheckInForm({ reservation: res, onSuccess, onClose }) {
     ? res.rooms
     : (availableRooms || []).find(r => r.id === roomId) || null;
 
-  const isBusy    = checkIn.isPending || assignRoom.isPending || updateRes.isPending;
-  const canCheckIn = (res.rooms?.id || roomId) &&
+  const isBusy    = checkIn.isPending || assignRoom.isPending || updateRes.isPending || applyDiscount.isPending;
+  const canCheckIn = (res.rooms?.id || roomId) && !discountMissingReason &&
     (paymentMode === 'pay_later' || parsedPaid > 0);
 
   return (
@@ -128,6 +158,8 @@ export default function CheckInForm({ reservation: res, onSuccess, onClose }) {
           ['Check-in',    formatDate(effectiveCheckIn)],
           ['Check-out',   formatDate(checkOutDate)],
           ['Duration',    `${nights} night${nights > 1 ? 's' : ''} @ ${formatCurrency(res.rate_per_night)}/night`],
+          ...(res.rate_plan_name ? [['Rate plan', res.rate_plan_name]] : []),
+          ...(discountAmount > 0 ? [['Subtotal', formatCurrency(grossDue)], ['Discount', `− ${formatCurrency(discountAmount)}`]] : []),
           ['Total',       formatCurrency(totalDue)],
           ...(deposit > 0 ? [['Deposit Paid', formatCurrency(deposit)]] : []),
         ].map(([label, value]) => (
@@ -180,6 +212,13 @@ export default function CheckInForm({ reservation: res, onSuccess, onClose }) {
               No available rooms of the booked type for these dates
             </p>
           )}
+        </div>
+      )}
+
+      {/* Discount — adjust the price for this guest before collecting payment */}
+      {(canDiscount || discountAmount > 0) && (
+        <div className="space-y-2">
+          <DiscountFields gross={grossDue} value={discount} onChange={setDiscount} locked={!canDiscount} />
         </div>
       )}
 

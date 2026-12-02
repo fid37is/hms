@@ -10,6 +10,7 @@ import {
   updateReservationSchema,
   cancelReservationSchema,
   assignRoomSchema,
+  applyDiscountSchema,
 } from '../validators/reservationValidator.js';
 import {
   getAllReservations,
@@ -20,6 +21,7 @@ import {
   checkOut,
   cancelReservation,
   assignRoom,
+  applyDiscount,
   getTodayArrivals,
   getTodayDepartures,
   extendStay,
@@ -73,6 +75,14 @@ router.patch('/:id/assign-room',
   requirePermission(PERMISSIONS.RESERVATIONS.UPDATE),
   validate(assignRoomSchema),
   assignRoom
+);
+
+// PATCH /api/v1/reservations/:id/discount
+// Apply, change or remove (discount_type: 'none') a discount. Needs billing:discount.
+router.patch('/:id/discount',
+  requirePermission(PERMISSIONS.BILLING.DISCOUNT),
+  validate(applyDiscountSchema),
+  applyDiscount
 );
 
 // PATCH /api/v1/reservations/:id/check-in

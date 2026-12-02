@@ -11,3 +11,4 @@ export const assignRoom       = (id, d)  => api.patch(`/reservations/${id}/assig
 export const getTodayArrivals   = ()     => api.get('/reservations/arrivals/today');
 export const getTodayDepartures = ()     => api.get('/reservations/departures/today');
 export const markPaymentReceived = (id, d) => api.patch(`/reservations/${id}/mark-paid`, d);
+export const applyDiscount    = (id, d)  => api.patch(`/reservations/${id}/discount`, d);

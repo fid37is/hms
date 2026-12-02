@@ -10,7 +10,7 @@ export const createGuestSchema = Joi.object({
   id_type:      Joi.string()
     .valid('passport', 'national_id', 'nin', 'drivers_license', 'voters_card', 'residence_permit', 'other')
     .optional()
-    .allow(null),
+    .allow('', null),
   id_number:      Joi.string().trim().optional().allow('', null),
   category:       Joi.string()
     .valid('regular', 'vip', 'corporate', 'blacklisted')
@@ -30,7 +30,7 @@ export const updateGuestSchema = Joi.object({
   id_type:        Joi.string()
     .valid('passport', 'national_id', 'nin', 'drivers_license', 'voters_card', 'residence_permit', 'other')
     .optional()
-    .allow(null),
+    .allow('', null),
   id_number:      Joi.string().trim().optional().allow('', null),
   category:       Joi.string()
     .valid('regular', 'vip', 'corporate', 'blacklisted')

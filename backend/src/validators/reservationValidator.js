@@ -14,6 +14,10 @@ export const createReservationSchema = Joi.object({
   children:         Joi.number().integer().min(0).default(0),
   rate_per_night:   Joi.number().integer().min(0).required(),
   deposit_amount:   Joi.number().integer().min(0).default(0),
+  rate_plan_id:     Joi.string().uuid().optional().allow(null),
+  discount_type:    Joi.string().valid('percent', 'fixed').optional().allow(null, ''),
+  discount_value:   Joi.number().min(0).optional().allow(null, ''),
+  discount_reason:  Joi.string().trim().max(300).optional().allow('', null),
   booking_source:   Joi.string()
     .valid('walk_in', 'phone', 'online', 'ota_booking_com', 'ota_expedia', 'corporate', 'referral')
     .default('walk_in'),
@@ -44,5 +48,16 @@ export const cancelReservationSchema = Joi.object({
 });
 
 export const assignRoomSchema = Joi.object({
-  room_id: Joi.string().uuid().required(),
+  room_id:         Joi.string().uuid().required(),
+  // Room-change extras (used when moving a guest out of a faulty room)
+  reason:          Joi.string().trim().optional().allow('', null),
+  old_room_status: Joi.string().valid('dirty', 'maintenance', 'out_of_order').optional(),
+  keep_rate:       Joi.boolean().default(true),
+});
+
+// Apply / change / remove a discount on a reservation (before or during the stay)
+export const applyDiscountSchema = Joi.object({
+  discount_type:  Joi.string().valid('none', 'percent', 'fixed').required(),
+  discount_value: Joi.number().min(0).when('discount_type', { is: 'none', then: Joi.optional(), otherwise: Joi.required() }),
+  reason:         Joi.string().trim().max(300).optional().allow('', null),
 });
