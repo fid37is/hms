@@ -69,7 +69,7 @@ function Switch({ id, checked, onChange }) {
 
 // groupWith: an existing reservation of the same guest — this room is added to its booking group
 // (rooms in a group share one bill unless a room is set to pay separately).
-export default function ReservationForm({ onSuccess, onClose, groupWith = null }) {
+export default function ReservationForm({ onSuccess, onClose, groupWith = null, initialRoomId = null }) {
   const [form, setForm] = useState(() => {
     const today = localToday();
     const src   = groupWith?.check_in_date ? String(groupWith.check_in_date).slice(0, 10) : '';
@@ -237,6 +237,7 @@ export default function ReservationForm({ onSuccess, onClose, groupWith = null }
         checkIn={form.check_in_date} checkOut={form.check_out_date}
         typeId={typeId} onTypeChange={setTypeId}
         roomId={room?.id || ''} onRoomChange={(id, r) => setRoom(r)}
+        initialRoomId={initialRoomId}
         ratePlan={ratePlan}
         onRatePlanChange={p => { setRatePlan(p); if (p) setDiscount({ ...NO_DISCOUNT }); }}
       />

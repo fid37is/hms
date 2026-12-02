@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Trash2, Pencil, Plus, Users, ImagePlus, X, ImageOff } from 'lucide-react';
 import SlidePanel from '../../../components/shared/SlidePanel';
 import * as roomApi from '../../../lib/api/roomApi';
-import { formatCurrency } from '../../../utils/format';
+import { formatCurrency, formatRatePerNight } from '../../../utils/format';
 import LoadingSpinner from '../../../components/shared/LoadingSpinner';
 import toast from 'react-hot-toast';
 
@@ -352,7 +352,7 @@ function EditTypeModal({ type, initialTab = 'details', onClose }) {
 // Fixed height via .type-card so every card is identical.
 function TypeStripCell({ label, value, mono, last }) {
   return (
-    <div className="px-2 py-2 min-w-0 text-center" style={last ? undefined : { borderRight: '1px solid var(--border-soft)' }}>
+    <div className="px-2 py-1.5 min-w-0 text-center" style={last ? undefined : { borderRight: '1px solid var(--border-soft)' }}>
       <p className="text-[10px] uppercase tracking-wider truncate" style={{ color: 'var(--text-muted)' }}>{label}</p>
       <p className={`text-xs font-medium truncate mt-0.5 ${mono ? 'font-mono' : ''}`} style={{ color: 'var(--text-base)' }}>{value}</p>
     </div>
@@ -372,7 +372,6 @@ function TypeCard({ type, onEdit }) {
   const qc        = useQueryClient();
   const cover     = (type.media || []).find(m => m.type === 'image' || m.type === 'gif');
   const amenities = type.amenities || [];
-  const bed       = type.bed_type || null; // not stored yet; shows automatically if added later
 
   const del = useMutation({
     mutationFn: () => roomApi.deleteRoomType(type.id),
@@ -383,13 +382,13 @@ function TypeCard({ type, onEdit }) {
   const stop = (fn) => (e) => { e.stopPropagation(); fn(); };
 
   return (
-    <div className="card type-card flex flex-col overflow-hidden cursor-pointer transition-shadow hover:shadow-md"
+    <div className="card flex flex-col overflow-hidden cursor-pointer transition-shadow hover:shadow-md"
       style={{ borderTop: '3px solid var(--brand)' }}
       onClick={() => onEdit(type, 'details')}>
 
       {/* Header: thumbnail slot + name */}
-      <div className="flex items-center gap-2.5 px-3 pt-3 pb-3 flex-shrink-0">
-        <div className="w-9 h-9 rounded-md overflow-hidden flex-shrink-0 flex items-center justify-center"
+      <div className="flex items-center gap-2.5 px-3 pt-2.5 pb-2.5 flex-shrink-0">
+        <div className="w-8 h-8 rounded-md overflow-hidden flex-shrink-0 flex items-center justify-center"
           style={{ backgroundColor: 'var(--bg-subtle)', border: '1px solid var(--border-soft)', color: 'var(--text-muted)' }}>
           {cover ? <img src={cover.url} alt="" className="w-full h-full object-cover" /> : <ImageOff size={14} />}
         </div>
@@ -397,18 +396,17 @@ function TypeCard({ type, onEdit }) {
       </div>
 
       {/* Stats strip */}
-      <div className="grid grid-cols-4 flex-shrink-0"
+      <div className="grid grid-cols-3 flex-shrink-0"
         style={{ borderTop: '1px solid var(--border-soft)', borderBottom: '1px solid var(--border-soft)' }}>
         <TypeStripCell label="Max"       value={type.max_occupancy ? `${type.max_occupancy} guests` : '—'} />
-        <TypeStripCell label="Bed"       value={bed || '—'} />
         <TypeStripCell label="Amenities" value={amenities.length} />
-        <TypeStripCell label="Rate"      value={formatCurrency(type.base_rate)} mono last />
+        <TypeStripCell label="Rate"      value={formatRatePerNight(type.base_rate)} mono last />
       </div>
 
       {/* Detail rows: fixed slots */}
-      <div className="px-3 py-2.5 flex-1 min-h-0 space-y-0.5 overflow-hidden">
+      <div className="px-3 py-2 flex-1 min-h-0 space-y-0.5">
         <TypeRow label="About">
-          <span className="line-clamp-2 leading-5" style={{ minHeight: 40, display: '-webkit-box' }}>
+          <span className="line-clamp-2 leading-5">
             {type.description || '—'}
           </span>
         </TypeRow>
@@ -420,11 +418,11 @@ function TypeCard({ type, onEdit }) {
       </div>
 
       {/* Actions */}
-      <div className="card-actions px-3 pb-3 pt-2 flex-shrink-0" style={{ borderTop: '1px solid var(--border-soft)' }}>
-        <button className="card-action-btn" onClick={stop(() => onEdit(type, 'rates'))}>Rate Plans</button>
-        <button className="card-action-btn" onClick={stop(() => onEdit(type, 'cover'))}>Cover Photo</button>
-        <button className="card-action-btn" onClick={stop(() => onEdit(type, 'details'))}>Edit</button>
-        <button className="card-action-btn danger" disabled={del.isPending} onClick={stop(() => del.mutate())}>Delete</button>
+      <div className="card-actions px-3 pb-2.5 pt-2 flex-shrink-0" style={{ borderTop: '1px solid var(--border-soft)', display: 'flex', flexWrap: 'nowrap', gap: 6 }}>
+        <button style={{ flex: '1 1 0' }} className="card-action-btn" onClick={stop(() => onEdit(type, 'rates'))} title="Rate plans">Rates</button>
+        <button style={{ flex: '1 1 0' }} className="card-action-btn" onClick={stop(() => onEdit(type, 'cover'))} title="Cover photo">Cover</button>
+        <button style={{ flex: '1 1 0' }} className="card-action-btn" onClick={stop(() => onEdit(type, 'details'))}>Edit</button>
+        <button style={{ flex: '1 1 0' }} className="card-action-btn danger" disabled={del.isPending} onClick={stop(() => del.mutate())}>Delete</button>
       </div>
     </div>
   );
@@ -450,7 +448,7 @@ export default function RoomTypesPanel({ types = [], isLoading, onAddNew }) {
   return (
     <>
       <div className="grid gap-3"
-        style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 380px), 1fr))' }}>
+        style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 340px), 1fr))' }}>
         {types.map(t => <TypeCard key={t.id} type={t} onEdit={openEdit} />)}
       </div>
       {editType && <EditTypeModal type={editType} initialTab={editTab} onClose={() => setEditType(null)} />}
