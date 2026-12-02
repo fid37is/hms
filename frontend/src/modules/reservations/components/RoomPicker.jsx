@@ -1,9 +1,10 @@
 import { useMemo, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { CheckCircle, Tag } from 'lucide-react';
+import { Tag } from 'lucide-react';
 import * as roomApi from '../../../lib/api/roomApi';
 import { formatCurrency } from '../../../utils/format';
 import { planTerms } from '../../../utils/pricing';
+import { localToday } from '../../../utils/backdate';
 
 // Shared "pick a room for these dates" control:
 //   dates → available room types → specific room.
@@ -17,6 +18,9 @@ import { planTerms } from '../../../utils/pricing';
 //   ratePlan / onRatePlanChange  (optional) lets staff pick the room type's standard
 //                           rate or one of its flexible rate plans. null = standard.
 const NO_ROOMS = [];
+
+// Rooms that are ready to hand to a guest right now
+const READY_STATUSES = ['available', 'clean'];
 
 export default function RoomPicker({
   checkIn, checkOut,
@@ -41,9 +45,16 @@ export default function RoomPicker({
     enabled:  !!typeId && !!onRatePlanChange,
   });
 
+  // A stay that covers today needs a room that is physically ready right now.
+  // Past-only (back-dated) and future stays are judged by date conflicts alone.
+  const today       = localToday();
+  const arrivingNow = !!checkIn && !!checkOut && checkIn <= today && checkOut > today;
   const availableRooms = useMemo(
-    () => rooms.filter(r => r.id !== excludeRoomId),
-    [rooms, excludeRoomId]
+    () => rooms.filter(r =>
+      r.id !== excludeRoomId &&
+      (!arrivingNow || READY_STATUSES.includes(r.status))
+    ),
+    [rooms, excludeRoomId, arrivingNow]
   );
 
   const types = useMemo(() => {
@@ -79,60 +90,32 @@ export default function RoomPicker({
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="form-group">
-        <label className="label">
+      <div className="form-group" style={{ gap: 8 }}>
+        <label className="label" htmlFor="rp-type" style={{ margin: 0 }}>
           Room Type *{isFetching && <span style={{ fontWeight: 400 }}> — checking availability…</span>}
         </label>
 
-        {!isFetching && types.length === 0 && (
+        {!isFetching && types.length === 0 ? (
           <div className="rounded-lg p-3 text-sm"
             style={{ backgroundColor: 'var(--s-red-bg)', color: 'var(--s-red-text)' }}>
-            No rooms available for these dates.
+            {arrivingNow ? 'No rooms are ready for check-in right now.' : 'No rooms available for these dates.'}
           </div>
+        ) : (
+          <select id="rp-type" className="input" value={typeId} required disabled={isFetching}
+            onChange={e => { onTypeChange(e.target.value); onRoomChange('', null); onRatePlanChange?.(null); }}>
+            <option value="">Select room type…</option>
+            {types.map(t => (
+              <option key={t.id} value={t.id}>
+                {t.name} — {formatCurrency(t.base_rate)}/night · {t.count} available
+              </option>
+            ))}
+          </select>
         )}
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          {types.map(type => {
-            const selected = typeId === type.id;
-            return (
-              <button key={type.id} type="button"
-                onClick={() => { onTypeChange(type.id); onRoomChange('', null); onRatePlanChange?.(null); }}
-                className="text-left p-3 rounded-lg border transition-all"
-                style={{
-                  backgroundColor: selected ? 'var(--brand-subtle)' : 'var(--bg-surface)',
-                  borderColor:     selected ? 'var(--brand)' : 'var(--border-base)',
-                  borderWidth:     selected ? '2px' : '1px',
-                }}>
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold truncate"
-                      style={{ color: selected ? 'var(--brand)' : 'var(--text-base)' }}>{type.name}</p>
-                    <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                      {type.count} available · up to {type.max_occupancy} guests
-                    </p>
-                  </div>
-                  <div className="flex-shrink-0 text-right">
-                    <p className="text-sm font-semibold"
-                      style={{ color: selected ? 'var(--brand)' : 'var(--text-base)' }}>
-                      {formatCurrency(type.base_rate)}
-                    </p>
-                    <p className="text-xs" style={{ color: 'var(--text-muted)' }}>/night</p>
-                  </div>
-                </div>
-                {selected && (
-                  <div className="flex items-center gap-1 mt-2 text-xs font-medium" style={{ color: 'var(--brand)' }}>
-                    <CheckCircle size={12} /> Selected
-                  </div>
-                )}
-              </button>
-            );
-          })}
-        </div>
       </div>
 
       {typeId && onRatePlanChange && ratePlans.length > 0 && (
-        <div className="form-group">
-          <label className="label">Rate</label>
+        <div className="form-group" style={{ gap: 8 }}>
+          <label className="label" style={{ margin: 0 }}>Rate</label>
           <div className="flex flex-col gap-2">
             {[null, ...ratePlans].map(plan => {
               const selected = (ratePlan?.id ?? null) === (plan?.id ?? null);
@@ -168,14 +151,14 @@ export default function RoomPicker({
       )}
 
       {typeId && (
-        <div className="form-group">
-          <label className="label" htmlFor="rp-room">Room *</label>
+        <div className="form-group" style={{ gap: 8 }}>
+          <label className="label" htmlFor="rp-room" style={{ margin: 0 }}>Room *</label>
           <select id="rp-room" className="input" value={roomId} required
             onChange={e => onRoomChange(e.target.value, availableRooms.find(r => r.id === e.target.value) || null)}>
             <option value="">Choose a specific room…</option>
             {roomsOfType.map(r => (
               <option key={r.id} value={r.id}>
-                Room {r.number}{r.floor ? ` — Floor ${r.floor}` : ''}{r.status === 'clean' ? ' ✓ Ready' : r.status === 'dirty' ? ' (needs cleaning)' : ''}
+                Room {r.number}{r.floor ? ` — Floor ${r.floor}` : ''}{r.status === 'dirty' ? ' (needs cleaning)' : ''}
               </option>
             ))}
           </select>

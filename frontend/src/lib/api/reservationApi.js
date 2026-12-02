@@ -12,3 +12,4 @@ export const getTodayArrivals   = ()     => api.get('/reservations/arrivals/toda
 export const getTodayDepartures = ()     => api.get('/reservations/departures/today');
 export const markPaymentReceived = (id, d) => api.patch(`/reservations/${id}/mark-paid`, d);
 export const applyDiscount    = (id, d)  => api.patch(`/reservations/${id}/discount`, d);
+export const createBackdated   = (d)      => api.post('/reservations/backdate', d);

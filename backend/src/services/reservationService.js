@@ -562,6 +562,105 @@
     return { ...data, room_number: newRoom.number, previous_room_number: oldRoom?.number || null };
   };
 
+  // ── Back-dated entry ─────────────────────────────────────────────────────────
+  // For migrating a hotel that already has guests / history:
+  //   • stay already over  (check-out <= today) → recorded as CHECKED OUT, with a closed
+  //     folio (room charge + payment) dated to the stay. Room status is NOT touched.
+  //   • stay under way     (check-in in the past, check-out after today) → created and
+  //     checked in; the guest is in-house now, with the check-in dated to the stay.
+  export const createBackdatedReservation = async (orgId, payload, userId) => {
+    const today = new Date().toISOString().split('T')[0];
+    const { check_in_date, check_out_date, paid_amount = 0, payment_method = 'cash' } = payload;
+
+    if (String(check_in_date).slice(0, 10) >= today)
+      throw new AppError('Back-dated entries need a check-in date in the past. Use a normal reservation instead.', 422);
+    if (!payload.room_id)
+      throw new AppError('Select the room the guest stayed in.', 422);
+
+    const completed = String(check_out_date).slice(0, 10) <= today;
+
+    // Reuse normal creation (guest/room checks, availability, rate plan, discount maths)
+    const created = await createReservation(orgId, payload, userId);
+    const stamp = (d, hour) => `${String(d).slice(0, 10)}T${hour}:00:00.000Z`;
+
+    try {
+      if (!completed) {
+        // In-house right now: check in as usual, then date the check-in to the stay
+        const mode = paid_amount > 0 ? 'partial' : 'pay_later';
+        const result = await checkIn(orgId, created.id, userId,
+          { payment_mode: mode === 'partial' ? 'partial' : 'pay_later', paid_amount, payment_method });
+        const inAt = stamp(check_in_date, '12');
+        await supabase.from('reservations').update({ actual_check_in: inAt }).eq('org_id', orgId).eq('id', created.id);
+        if (result.folio_id) {
+          await supabase.from('folio_items').update({ posted_at: inAt })
+            .eq('org_id', orgId).eq('folio_id', result.folio_id).eq('department', 'room');
+        }
+        auditUpdate(orgId, userId, 'reservations', created.id, null, { backdated: true, check_in_date, in_house: true });
+        return { ...result, backdated: 'in_house' };
+      }
+
+      // Completed stay → checked-out history
+      const nights = getNightCount(check_in_date, check_out_date);
+      const { net, discount_amount } = priceStay({
+        rate: created.rate_per_night, nights,
+        discount_type: created.discount_type, discount_value: created.discount_value,
+      });
+      const paid   = Math.min(paid_amount, net);
+      const inAt   = stamp(check_in_date, '12');
+      const outAt  = stamp(check_out_date, '11');
+
+      const { data: room } = await supabase.from('rooms').select('number').eq('id', created.room_id).single();
+
+      const { data: folio, error: folioErr } = await supabase
+        .from('folios')
+        .insert({ org_id: orgId, reservation_id: created.id, guest_id: created.guest_id,
+                  status: 'closed', closed_at: outAt, closed_by: userId })
+        .select().single();
+      if (folioErr) throw new AppError('Failed to create folio for historical stay.', 500);
+
+      await supabase.from('folio_items').insert({
+        org_id: orgId, folio_id: folio.id, department: 'room',
+        description: `Room ${room?.number || ''} — ${nights} night${nights > 1 ? 's' : ''} @ ${created.rate_per_night}`
+          + (created.rate_plan_name ? ` [${created.rate_plan_name}]` : '')
+          + (discount_amount > 0 ? ` less discount ${discount_amount}${created.discount_reason ? ` (${created.discount_reason})` : ''}` : '')
+          + ' (back-dated)',
+        quantity: nights, unit_price: created.rate_per_night, amount: net, tax_amount: 0,
+        is_voided: false, posted_by: userId, posted_at: inAt, reference_id: created.id,
+      });
+
+      if (paid > 0) {
+        await supabase.from('payments').insert({
+          org_id: orgId, folio_id: folio.id, amount: paid, method: payment_method,
+          status: 'completed', notes: 'Back-dated entry', received_by: userId, received_at: outAt,
+        });
+      }
+      await recalcFolioTotals(orgId, folio.id);
+
+      const { data, error } = await supabase
+        .from('reservations')
+        .update({
+          status:          RESERVATION_STATUS.CHECKED_OUT,
+          actual_check_in: inAt,
+          actual_check_out: outAt,
+          amount_paid:     paid,
+          total_amount:    net,
+          payment_status:  paid >= net ? 'paid' : 'pending',
+          ...(paid > 0 ? { payment_method } : {}),
+        })
+        .eq('org_id', orgId).eq('id', created.id).select().single();
+      if (error) throw new AppError('Failed to record historical stay.', 500);
+
+      auditUpdate(orgId, userId, 'reservations', created.id, null, { backdated: true, check_in_date, check_out_date, paid });
+      return { ...data, folio_id: folio.id, backdated: 'completed' };
+    } catch (err) {
+      // don't leave a half-made booking behind
+      await supabase.from('reservations')
+        .update({ status: RESERVATION_STATUS.CANCELLED, cancel_reason: 'Back-dated entry failed', cancelled_at: new Date().toISOString() })
+        .eq('org_id', orgId).eq('id', created.id).eq('status', RESERVATION_STATUS.CONFIRMED);
+      throw err;
+    }
+  };
+
   // ── Folio totals ─────────────────────────────────────────────────────────────
   // Recompute stored totals from the line items/payments so balance is right
   // whether or not a DB trigger also maintains it.

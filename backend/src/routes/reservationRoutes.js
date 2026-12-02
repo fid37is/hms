@@ -7,6 +7,7 @@ import { requirePermission } from '../middleware/rbac.js';
 import { PERMISSIONS }       from '../config/constants.js';
 import {
   createReservationSchema,
+  backdatedReservationSchema,
   updateReservationSchema,
   cancelReservationSchema,
   assignRoomSchema,
@@ -16,6 +17,7 @@ import {
   getAllReservations,
   getReservationById,
   createReservation,
+  createBackdatedReservation,
   updateReservation,
   checkIn,
   checkOut,
@@ -61,6 +63,14 @@ router.post('/',
   requirePermission(PERMISSIONS.RESERVATIONS.CREATE),
   validate(createReservationSchema),
   createReservation
+);
+
+// POST /api/v1/reservations/backdate
+// Record a stay that started (or finished) in the past — for migrating an existing hotel.
+router.post('/backdate',
+  requirePermission(PERMISSIONS.RESERVATIONS.CREATE),
+  validate(backdatedReservationSchema),
+  createBackdatedReservation
 );
 
 // PATCH /api/v1/reservations/:id

@@ -1,15 +1,14 @@
 // src/hooks/usePanelLayout.js
 //
 // Shared hook used by every module page that has a SlidePanel.
-// Tracks mobile/desktop and returns the margin-right style to
-// push content left when the panel is open on desktop.
+// Tracks mobile/desktop. The panel overlays the page, so contentStyle no longer
+// reserves space for it.
 //
 // Usage:
 //   const { contentStyle } = usePanelLayout(panelOpen);
 //   <div style={contentStyle}>...</div>
 
 import { useState, useEffect } from 'react';
-import { PANEL_WIDTH }         from '../components/shared/SlidePanel';
 
 export function usePanelLayout(open) {
   const [isMobile, setIsMobile] = useState(() => window.innerWidth < 768);
@@ -23,8 +22,8 @@ export function usePanelLayout(open) {
   const contentStyle = {
     flex:       1,
     minWidth:   0,
-    marginRight: open && !isMobile ? PANEL_WIDTH + 16 : 0,
-    transition: 'margin-right 280ms cubic-bezier(0.4,0,0.2,1)',
+    // The panel is position:fixed and slides OVER the page, so content is never
+    // pushed or reflowed when it opens.
   };
 
   return { isMobile, contentStyle };

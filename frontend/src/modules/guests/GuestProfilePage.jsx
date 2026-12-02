@@ -119,10 +119,11 @@ export default function GuestProfilePage() {
   const { id }   = useParams();
   const navigate = useNavigate();
   const qc       = useQueryClient();
-  const { contentStyle } = usePanelLayout(!!(showEdit || selectedRes));
   const [showEdit,    setShowEdit]    = useState(false);
   const [selectedRes, setSelectedRes] = useState(null);
   const [activeTab,   setActiveTab]   = useState('all');
+  // must come AFTER the state it reads (it used to run first and crash the page)
+  const { contentStyle } = usePanelLayout(!!(showEdit || selectedRes));
 
   const { data: guest, isLoading } = useQuery({
     queryKey: ['guest', id],

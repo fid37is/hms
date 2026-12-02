@@ -4,6 +4,8 @@ import * as resApi  from '../../../lib/api/reservationApi';
 import GuestSearch  from './GuestSearch';
 import RoomPicker   from './RoomPicker';
 import DiscountFields from './DiscountFields';
+import BackdateNotice from './BackdateNotice';
+import { classifyStay } from '../../../utils/backdate';
 import { formatCurrency } from '../../../utils/format';
 import { effectiveRate, discountFromForm, discountPayload, NO_DISCOUNT } from '../../../utils/pricing';
 import toast from 'react-hot-toast';
@@ -20,10 +22,15 @@ export default function ReservationForm({ onSuccess, onClose }) {
   const [room,     setRoom]     = useState(null);   // selected room object
   const [ratePlan, setRatePlan] = useState(null);   // null = standard rate
   const [discount, setDiscount] = useState({ ...NO_DISCOUNT });
+  const [past, setPast] = useState({ paid: '', method: 'cash' });   // back-dated payment
 
   const create = useMutation({
-    mutationFn: (d) => resApi.createReservation(d),
-    onSuccess: () => { toast.success('Reservation created'); onSuccess(); },
+    mutationFn: ({ backdated, ...d }) => backdated ? resApi.createBackdated(d) : resApi.createReservation(d),
+    onSuccess: (r, v) => {
+      toast.success(!v.backdated ? 'Reservation created'
+        : r.data.data?.backdated === 'completed' ? 'Past stay recorded' : 'Back-dated stay recorded — guest checked in');
+      onSuccess();
+    },
     onError:   (e) => toast.error(e.response?.data?.message || 'Failed to create reservation'),
   });
 
@@ -49,12 +56,15 @@ export default function ReservationForm({ onSuccess, onClose }) {
   const net            = gross - discountAmount;
   const maxOcc         = room?.room_types?.max_occupancy;
   const missingReason  = discountAmount > 0 && !discount.reason.trim();
-  const today          = new Date().toISOString().split('T')[0];
+  const kind           = classifyStay(form.check_in_date, form.check_out_date);
+  const backdated      = kind === 'in_house' || kind === 'completed';
 
   return (
     <form onSubmit={e => {
       e.preventDefault();
       create.mutate({
+        backdated,
+        ...(backdated ? { paid_amount: Math.round((Number(past.paid) || 0) * 100), payment_method: past.method } : {}),
         guest_id:         form.guest_id,
         room_id:          room.id,
         check_in_date:    form.check_in_date,
@@ -83,12 +93,12 @@ export default function ReservationForm({ onSuccess, onClose }) {
         <div className="form-group" style={{ gap: 8 }}>
           <label className="label" htmlFor="rf-cin" style={{ margin: 0 }}>Check-in Date *</label>
           <input id="rf-cin" name="check_in_date" type="date" className="input" required
-            min={today} value={form.check_in_date} onChange={handleDateChange} />
+            value={form.check_in_date} onChange={handleDateChange} />
         </div>
         <div className="form-group" style={{ gap: 8 }}>
           <label className="label" htmlFor="rf-cout" style={{ margin: 0 }}>Check-out Date *</label>
           <input id="rf-cout" name="check_out_date" type="date" className="input" required
-            min={form.check_in_date || today} value={form.check_out_date} onChange={handleDateChange} />
+            min={form.check_in_date || undefined} value={form.check_out_date} onChange={handleDateChange} />
         </div>
       </div>
 
@@ -128,6 +138,10 @@ export default function ReservationForm({ onSuccess, onClose }) {
         <DiscountFields gross={gross} value={discount} onChange={setDiscount} />
       )}
 
+      {backdated && room && gross > 0 && (
+        <BackdateNotice kind={kind} net={net} value={past} onChange={setPast} />
+      )}
+
       {/* Special requests */}
       <div className="form-group" style={{ gap: 8 }}>
         <label className="label" htmlFor="rf-requests" style={{ margin: 0 }}>Special Requests</label>
@@ -161,7 +175,7 @@ export default function ReservationForm({ onSuccess, onClose }) {
           disabled={create.isPending || !form.guest_id || !room || !form.check_in_date || !form.check_out_date || missingReason}
           className="btn-primary"
         >
-          {create.isPending ? 'Creating…' : 'Create Reservation'}
+          {create.isPending ? 'Saving…' : backdated ? (kind === 'completed' ? 'Record Past Stay' : 'Record Stay & Check In') : 'Create Reservation'}
         </button>
       </div>
     </form>

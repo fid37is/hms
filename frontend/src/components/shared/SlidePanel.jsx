@@ -8,9 +8,7 @@
 //     {panelContent()}
 //   </SlidePanel>
 //
-// Page also pushes its content left on desktop:
-//   style={{ marginRight: panelOpen && !isMobile ? PANEL_WIDTH + 16 : 0,
-//            transition: 'margin-right 240ms cubic-bezier(0.4,0,0.2,1)' }}
+// The panel slides over the page (fixed position); page content does not move.
 
 import { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
