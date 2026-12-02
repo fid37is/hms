@@ -1,6 +1,7 @@
 // src/modules/reservations/components/ReservationDetail.jsx
 import { useQuery } from '@tanstack/react-query';
 import { LogIn, LogOut, BedDouble, ArrowLeftRight, Percent, Tag, User, Calendar, CreditCard, FileText, Expand } from 'lucide-react';
+import { printInvoice } from '../../../lib/api/folioApi';
 import GroupBilling from './GroupBilling';
 import * as resApi from '../../../lib/api/reservationApi';
 import StatusBadge from '../../../components/shared/StatusBadge';
@@ -45,6 +46,7 @@ export default function ReservationDetail({ reservation: r, onAction }) {
 
   const res = data || r;
   const canDiscount = useAuthStore(s => s.hasPermission('billing:discount'));
+  const canInvoice  = useAuthStore(s => s.hasPermission('billing:read')) && ['checked_in','checked_out'].includes(res.status);
   // No check-out date = open stay: runs until the guest is checked out
   const isOpenStay = !res.check_out_date;
   const nights = isOpenStay ? 0 : Math.ceil((new Date(res.check_out_date) - new Date(res.check_in_date)) / 86400000);
@@ -162,6 +164,17 @@ export default function ReservationDetail({ reservation: r, onAction }) {
         )}
       </div>
 
+      {/* Invoice — available once a folio exists, whether or not the bill is settled */}
+      {canInvoice && res.status === 'checked_out' && (
+        <div className="px-5 py-3 flex items-center gap-2 flex-shrink-0"
+          style={{ borderTop: '1px solid var(--border-soft)' }}>
+          <button className="btn-secondary text-sm flex items-center gap-2 flex-1 justify-center"
+            onClick={() => printInvoice({ reservationId: res.id })}>
+            <FileText size={14} /> Print Invoice
+          </button>
+        </div>
+      )}
+
       {/* Action footer — contextual buttons based on status */}
       {['confirmed','checked_in'].includes(res.status) && (
         <div className="px-5 py-3 flex items-center gap-2 flex-shrink-0 flex-wrap"
@@ -190,6 +203,12 @@ export default function ReservationDetail({ reservation: r, onAction }) {
             <button className="btn-primary text-sm flex items-center gap-2 flex-1 justify-center"
               onClick={() => onAction('checkin')}>
               <LogIn size={14} /> Check In
+            </button>
+          )}
+          {canInvoice && res.status === 'checked_in' && (
+            <button className="btn-ghost text-sm flex items-center gap-2 justify-center"
+              onClick={() => printInvoice({ reservationId: res.id })}>
+              <FileText size={14} /> Invoice
             </button>
           )}
           {res.status === 'checked_in' && (

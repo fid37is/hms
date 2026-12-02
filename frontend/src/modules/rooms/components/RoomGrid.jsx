@@ -1,128 +1,132 @@
-import { useState } from 'react';
-import { MoreVertical, Wrench, CheckCircle, XCircle, Pencil, CalendarClock } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 import { formatCurrency } from '../../../utils/format';
 
-const STATUS_META = {
-  available:    { label: 'Available',    color: 'var(--s-green-text)',  bg: 'var(--s-green-bg)'  },
-  occupied:     { label: 'Occupied',     color: 'var(--brand)',          bg: 'var(--brand-subtle)' },
-  dirty:        { label: 'Dirty',        color: 'var(--s-yellow-text)', bg: 'var(--s-yellow-bg)' },
-  clean:        { label: 'Ready',        color: 'var(--s-green-text)',  bg: 'var(--s-green-bg)'  },
-  maintenance:  { label: 'Maintenance',  color: 'var(--s-red-text)',    bg: 'var(--s-red-bg)'    },
-  out_of_order: { label: 'Out of Order', color: 'var(--s-gray-text)',   bg: 'var(--s-gray-bg)'   },
+// Status line shown top-right of each card, e.g. "Available · Clean"
+function statusInfo(room, hasUpcoming) {
+  switch (room.status) {
+    case 'available':    return hasUpcoming ? { text: 'Reserved · Clean',  tone: 'blue'   } : { text: 'Available · Clean', tone: 'green' };
+    case 'clean':        return hasUpcoming ? { text: 'Reserved · Clean',  tone: 'blue'   } : { text: 'Available · Clean', tone: 'green' };
+    case 'dirty':        return { text: 'Vacant · Dirty',  tone: 'yellow' };
+    case 'occupied':     return { text: 'Occupied',        tone: 'brand'  };
+    case 'maintenance':  return { text: 'Maintenance',     tone: 'red'    };
+    case 'out_of_order': return { text: 'Out of Order',    tone: 'gray'   };
+    default:             return { text: room.status || '—', tone: 'gray'   };
+  }
+}
+
+const TONES = {
+  green:  { color: 'var(--s-green-text)',  bg: 'var(--s-green-bg)'  },
+  yellow: { color: 'var(--s-yellow-text)', bg: 'var(--s-yellow-bg)' },
+  red:    { color: 'var(--s-red-text)',    bg: 'var(--s-red-bg)'    },
+  blue:   { color: 'var(--s-blue-text)',   bg: 'var(--s-blue-bg)'   },
+  gray:   { color: 'var(--s-gray-text)',   bg: 'var(--s-gray-bg)'   },
+  brand:  { color: 'var(--brand)',         bg: 'var(--brand-subtle)' },
 };
 
-const RESERVED_META = { label: 'Reserved', color: 'var(--s-blue-text)', bg: 'var(--s-blue-bg)' };
-
 const fmtDate = (d) => d ? new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '';
+const fmtTime = (t) => t || '';
 
-function RoomCard({ room, onStatusChange, onView }) {
-  const [menuOpen, setMenuOpen] = useState(false);
-  const upcomingRes = room.upcoming_reservation;
-  // Show Reserved badge only when room is available/clean but has a confirmed upcoming booking
-  const showReserved = upcomingRes && ['available', 'clean'].includes(room.status);
-  const meta = showReserved ? RESERVED_META : (STATUS_META[room.status] || STATUS_META.available);
+// Bed size is not stored yet. The cell stays in the layout and fills in
+// automatically if `bed_type` is ever added to rooms or room_types.
+const getBed = (room) => room.bed_type || room.room_types?.bed_type || null;
 
-  const actions = [
-    { label: 'Mark Clean',        icon: CheckCircle, status: 'clean',        show: ['dirty'] },
-    { label: 'Mark Dirty',        icon: XCircle,     status: 'dirty',        show: ['clean', 'available'] },
-    { label: 'Mark Available',    icon: CheckCircle, status: 'available',    show: ['clean'] },
-    { label: 'Mark Maintenance',  icon: Wrench,      status: 'maintenance',  show: ['available', 'clean', 'dirty'] },
-    { label: 'Mark Out of Order', icon: XCircle,     status: 'out_of_order', show: ['maintenance'] },
-  ].filter(a => a.show.includes(room.status));
-
+function StripCell({ label, value }) {
   return (
-    <div className="card p-3 relative cursor-pointer"
-      style={{ borderTop: `3px solid ${meta.color}` }}
-      onClick={() => onView(room)}
-    >
-      <div className="flex items-start justify-between mb-2">
-        <div>
-          <p className="text-sm font-semibold" style={{ color: 'var(--text-base)' }}>{room.number}</p>
-          <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-            {room.room_types?.name || '—'} {room.floor ? `· F${room.floor}` : ''}
-          </p>
-        </div>
-        <div className="relative">
-          <button
-            onClick={(e) => { e.stopPropagation(); setMenuOpen(!menuOpen); }}
-            className="w-7 h-7 flex items-center justify-center rounded-md"
-            style={{ color: 'var(--text-muted)' }}
-          >
-            <MoreVertical size={14} />
-          </button>
-          {menuOpen && (
-            <>
-              <div className="fixed inset-0 z-10" onClick={(e) => { e.stopPropagation(); setMenuOpen(false); }} />
-              <div className="absolute right-0 top-8 z-20 w-44 rounded-lg py-1"
-                style={{ backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border-soft)', boxShadow: 'var(--shadow-md)' }}>
-                <button
-                  onClick={(e) => { e.stopPropagation(); onView(room); setMenuOpen(false); }}
-                  className="flex items-center gap-2 w-full px-3 py-2.5 text-xs"
-                  style={{ color: 'var(--text-sub)' }}
-                  onMouseEnter={e => e.currentTarget.style.backgroundColor = 'var(--bg-subtle)'}
-                  onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
-                >
-                  <Pencil size={12} /> View Details
-                </button>
-                {actions.map(a => (
-                  <button
-                    key={a.status}
-                    onClick={(e) => { e.stopPropagation(); onStatusChange(room.id, a.status); setMenuOpen(false); }}
-                    className="flex items-center gap-2 w-full px-3 py-2.5 text-xs"
-                    style={{ color: 'var(--text-sub)' }}
-                    onMouseEnter={e => e.currentTarget.style.backgroundColor = 'var(--bg-subtle)'}
-                    onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
-                  >
-                    <a.icon size={12} /> {a.label}
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
-        </div>
-      </div>
-
-      <span className="badge text-xs" style={{ backgroundColor: meta.bg, color: meta.color }}>
-        {meta.label}
-      </span>
-
-      {room.room_types?.base_rate && (
-        <p className="text-xs mt-2 font-mono" style={{ color: 'var(--text-muted)' }}>
-          {formatCurrency(room.room_types.base_rate)}/night
-        </p>
-      )}
-
-      {/* Upcoming reservation info */}
-      {showReserved && (
-        <div className="mt-2 px-2 py-1.5 rounded-md flex items-start gap-1.5"
-          style={{ backgroundColor: 'var(--s-blue-bg)' }}>
-          <CalendarClock size={11} style={{ color: 'var(--s-blue-text)', flexShrink: 0, marginTop: 2 }} />
-          <div>
-            <p className="text-xs font-medium" style={{ color: 'var(--s-blue-text)' }}>
-              {upcomingRes.reservation_no}
-            </p>
-            <p className="text-xs" style={{ color: 'var(--s-blue-text)', opacity: 0.8 }}>
-              {fmtDate(upcomingRes.check_in_date)} → {fmtDate(upcomingRes.check_out_date)}
-            </p>
-            {upcomingRes.guest_name && (
-              <p className="text-xs" style={{ color: 'var(--s-blue-text)', opacity: 0.7 }}>
-                {upcomingRes.guest_name}
-              </p>
-            )}
-          </div>
-        </div>
-      )}
-
-      {room.is_blocked && (
-        <div className="mt-2 px-2 py-1 rounded text-xs" style={{ backgroundColor: 'var(--s-red-bg)', color: 'var(--s-red-text)' }}>
-          Blocked — {room.block_reason || 'No reason'}
-        </div>
-      )}
+    <div className="px-2 py-2 min-w-0 text-center" style={{ borderRight: '1px solid var(--border-soft)' }}>
+      <p className="text-[10px] uppercase tracking-wider truncate" style={{ color: 'var(--text-muted)' }}>{label}</p>
+      <p className="text-xs font-medium truncate mt-0.5" style={{ color: 'var(--text-base)' }}>{value}</p>
     </div>
   );
 }
 
-export default function RoomGrid({ rooms, onStatusChange, onView }) {
+function Row({ label, children }) {
+  return (
+    <div className="flex items-baseline gap-2 h-5 min-w-0">
+      <span className="text-xs w-12 flex-shrink-0" style={{ color: 'var(--text-muted)' }}>{label}</span>
+      <span className="text-xs truncate min-w-0" style={{ color: 'var(--text-base)' }}>{children}</span>
+    </div>
+  );
+}
+
+function RoomCard({ room, onView, onEdit }) {
+  const navigate = useNavigate();
+  const upcoming = room.upcoming_reservation;
+  const current  = room.current_reservation;
+  const status   = statusInfo(room, !!upcoming && ['available', 'clean'].includes(room.status));
+  const tone     = TONES[status.tone];
+
+  // Guest row
+  const guest = current?.guest_name
+    ? current.guest_name
+    : room.status === 'occupied' ? '—'
+    : '— (Vacant)';
+
+  // Turn row: next movement for this room
+  let turn = '—';
+  if (current?.check_out_date) {
+    turn = `Check-out ${fmtDate(current.check_out_date)}${current.guest_name ? ` (${current.guest_name})` : ''}`;
+  } else if (upcoming) {
+    turn = `Check-in ${fmtDate(upcoming.check_in_date)}${upcoming.guest_name ? ` (${upcoming.guest_name})` : ''}`;
+  }
+
+  // Notes row
+  const notes = room.is_blocked
+    ? `Blocked — ${room.block_reason || 'No reason'}`
+    : (room.notes || '—');
+
+  const stop = (fn) => (e) => { e.stopPropagation(); fn(); };
+
+  return (
+    <div
+      className="card room-card flex flex-col overflow-hidden cursor-pointer transition-shadow hover:shadow-md"
+      style={{ borderTop: `3px solid ${tone.color}` }}
+      onClick={() => onView(room)}
+    >
+      {/* Header */}
+      <div className="flex items-center justify-between gap-2 px-3 pt-3 pb-3 flex-shrink-0">
+        <p className="text-sm font-semibold truncate min-w-0" style={{ color: 'var(--text-base)' }}>
+          Room {room.number}{room.room_types?.name ? ` · ${room.room_types.name}` : ''}
+        </p>
+        <span className="badge text-xs whitespace-nowrap flex-shrink-0"
+          style={{ backgroundColor: tone.bg, color: tone.color }}>
+          {status.text}
+        </span>
+      </div>
+
+      {/* Stats strip */}
+      <div className="grid grid-cols-4 flex-shrink-0"
+        style={{ borderTop: '1px solid var(--border-soft)', borderBottom: '1px solid var(--border-soft)' }}>
+        <StripCell label="Floor"  value={room.floor ?? 0} />
+        <StripCell label="Max"    value={room.room_types?.max_occupancy ? `${room.room_types.max_occupancy} guests` : '—'} />
+        <StripCell label="Bed"    value={getBed(room) || '—'} />
+        <div className="px-2 py-2 min-w-0 text-center">
+          <p className="text-[10px] uppercase tracking-wider truncate" style={{ color: 'var(--text-muted)' }}>Rate</p>
+          <p className="text-xs font-medium truncate mt-0.5 font-mono" style={{ color: 'var(--text-base)' }}>
+            {room.room_types?.base_rate ? formatCurrency(room.room_types.base_rate) : '—'}
+          </p>
+        </div>
+      </div>
+
+      {/* Detail rows */}
+      <div className="px-3 py-2.5 flex-1 min-h-0 space-y-0.5">
+        <Row label="Guest">{guest}</Row>
+        <Row label="Turn">{turn}</Row>
+        <Row label="Notes">{notes}</Row>
+      </div>
+
+      {/* Actions */}
+      <div className="card-actions px-3 pb-3 pt-2 flex-shrink-0"
+        style={{ borderTop: '1px solid var(--border-soft)' }}>
+        <button className="card-action-btn" onClick={stop(() => navigate('/reservations'))}>Assign Guest</button>
+        <button className="card-action-btn" onClick={stop(() => navigate('/housekeeping'))}>Housekeeping</button>
+        <button className="card-action-btn" onClick={stop(() => navigate('/maintenance'))}>Maintenance</button>
+        <button className="card-action-btn" onClick={stop(() => onEdit(room))}>Edit</button>
+      </div>
+    </div>
+  );
+}
+
+export default function RoomGrid({ rooms, onView, onEdit }) {
   const floors = [...new Set(rooms.map(r => r.floor ?? 0))].sort((a, b) => a - b);
 
   if (!rooms.length) {
@@ -134,20 +138,19 @@ export default function RoomGrid({ rooms, onStatusChange, onView }) {
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       {floors.map(floor => (
-        <div key={floor}>
+        <section key={floor}>
           <p className="text-xs font-semibold uppercase tracking-wider mb-2" style={{ color: 'var(--text-muted)' }}>
             {floor === 0 ? 'Ground Floor' : `Floor ${floor}`}
           </p>
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2 md:gap-3">
-            {rooms
-              .filter(r => (r.floor ?? 0) === floor)
-              .map(room => (
-                <RoomCard key={room.id} room={room} onStatusChange={onStatusChange} onView={onView} />
-              ))}
+          <div className="grid gap-3"
+            style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 380px), 1fr))' }}>
+            {rooms.filter(r => (r.floor ?? 0) === floor).map(room => (
+              <RoomCard key={room.id} room={room} onView={onView} onEdit={onEdit} />
+            ))}
           </div>
-        </div>
+        </section>
       ))}
     </div>
   );

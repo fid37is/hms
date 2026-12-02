@@ -75,7 +75,7 @@ const fillRect = (doc, x, y, w, h, fill) => {
 
 // ── Header ───────────────────────────────────────────────────
 
-const drawHeader = (doc, config) => {
+const drawHeader = (doc, config, title = 'FOLIO / RECEIPT', badge = null) => {
   const startY = MARGIN;
 
   doc.font(FONTS.bold).fontSize(20).fillColor(COLORS.primary)
@@ -103,14 +103,18 @@ const drawHeader = (doc, config) => {
   const titleY = Math.max(doc.y, contactY) + 16;
   fillRect(doc, MARGIN, titleY, COL, 28, COLORS.primary);
   doc.font(FONTS.bold).fontSize(13).fillColor(COLORS.white)
-    .text('FOLIO / RECEIPT', MARGIN + 10, titleY + 7, { width: COL - 20, align: 'left' });
+    .text(title, MARGIN + 10, titleY + 7, { width: COL - 20, align: 'left' });
+  if (badge) {
+    doc.font(FONTS.bold).fontSize(11).fillColor(COLORS.white)
+      .text(badge, MARGIN + 10, titleY + 8, { width: COL - 20, align: 'right' });
+  }
 
   return titleY + 28 + 16;
 };
 
 // ── Folio Meta ───────────────────────────────────────────────
 
-const drawFolioMeta = (doc, folio, startY) => {
+const drawFolioMeta = (doc, folio, startY, invoice = null) => {
   const res   = folio.reservation || {};
   const guest = res.guest || {};
 
@@ -129,8 +133,9 @@ const drawFolioMeta = (doc, folio, startY) => {
     ['Nights',    res.check_in_date && res.check_out_date
       ? Math.ceil((new Date(res.check_out_date) - new Date(res.check_in_date)) / 86400000)
       : '—'],
-    ['Status', capitalize(folio.status)],
+    invoice ? ['Payment', invoice.badge] : ['Status', capitalize(folio.status)],
   ];
+  if (invoice) leftPairs.push(['Invoice Date', formatDate(invoice.date)]);
 
   const colW  = COL / 2 - 10;
   const lineH = 16;
@@ -165,10 +170,10 @@ const drawChargesTable = (doc, items, startY) => {
   const cols = {
     date:   { x: MARGIN + 4,   w: 72  },
     dept:   { x: MARGIN + 80,  w: 70  },
-    desc:   { x: MARGIN + 154, w: 168 },
-    qty:    { x: MARGIN + 326, w: 36  },
-    unit:   { x: MARGIN + 366, w: 72  },
-    amount: { x: MARGIN + 440, w: 54  },
+    desc:   { x: MARGIN + 154, w: 140 },
+    qty:    { x: MARGIN + 296, w: 30  },
+    unit:   { x: MARGIN + 330, w: 74  },
+    amount: { x: MARGIN + 408, w: 84  },
   };
 
   [
@@ -187,6 +192,7 @@ const drawChargesTable = (doc, items, startY) => {
 
   items.forEach((item, idx) => {
     const rowH = 15;
+    if (y + rowH > doc.page.height - MARGIN - 70) { doc.addPage(); y = MARGIN; }
     if (idx % 2 === 0) fillRect(doc, MARGIN, y, COL, rowH, '#f9fafb');
 
     const textY = y + 3;
@@ -244,6 +250,7 @@ const drawPaymentsTable = (doc, payments, startY) => {
 
   payments.forEach((p, idx) => {
     const rowH      = 15;
+    if (y + rowH > doc.page.height - MARGIN - 70) { doc.addPage(); y = MARGIN; }
     const isRefunded = p.status === 'refunded';
     const color     = isRefunded ? COLORS.muted : COLORS.primary;
     if (idx % 2 === 0) fillRect(doc, MARGIN, y, COL, rowH, '#f9fafb');
@@ -267,7 +274,7 @@ const drawPaymentsTable = (doc, payments, startY) => {
 
 // ── Summary ──────────────────────────────────────────────────
 
-const drawSummary = (doc, folio, startY) => {
+const drawSummary = (doc, folio, startY, invoice = false) => {
   const activeCharges     = (folio.folio_items || []).filter(i => !i.is_voided);
   const completedPayments = (folio.payments    || []).filter(p => p.status === 'completed');
 
@@ -280,9 +287,9 @@ const drawSummary = (doc, folio, startY) => {
   const lineH = 18;
 
   const rows = [
-    ['Subtotal',       fmt(totalCharges),  false],
-    ['Total Payments', fmt(totalPayments), false],
-    ['Balance Due',    fmt(balance),       true ],
+    [invoice ? 'Total Charges' : 'Subtotal',       fmt(totalCharges),  false],
+    [invoice ? 'Amount Paid'   : 'Total Payments', fmt(totalPayments), false],
+    [invoice ? (balance > 0 ? 'Amount Outstanding' : 'Balance Due') : 'Balance Due', fmt(balance), true],
   ];
 
   let y = startY;
@@ -291,11 +298,11 @@ const drawSummary = (doc, folio, startY) => {
     doc.font(isBold ? FONTS.bold : FONTS.regular)
       .fontSize(isBold ? 9 : 8)
       .fillColor(isBold ? COLORS.white : COLORS.primary)
-      .text(label, boxX, y + 2, { width: boxW * 0.55 });
+      .text(label, boxX, y + 2, { width: boxW * 0.6 });
     doc.font(isBold ? FONTS.bold : FONTS.regular)
       .fontSize(isBold ? 9 : 8)
       .fillColor(isBold ? COLORS.white : COLORS.primary)
-      .text(value, boxX, y + 2, { width: boxW, align: 'right' });
+      .text(value, boxX, y + 2, { width: boxW - 6, align: 'right' });
     y += lineH;
   });
 
@@ -330,24 +337,40 @@ const drawFooter = (doc, config, printedAt) => {
  * @param {object} hotelConfig - Hotel config from configService.getConfig
  * @returns {PDFDocument}
  */
-export const generateFolioReceipt = (folio, hotelConfig) => {
+export const generateFolioReceipt = (folio, hotelConfig, opts = {}) => {
   const config = hotelConfig || {};
+  const title  = opts.title || 'FOLIO / RECEIPT';
+
+  // Invoice mode: leave voided lines off the bill and label it PAID / PART PAID / UNPAID
+  if (opts.hideVoided) {
+    folio = {
+      ...folio,
+      folio_items: (folio.folio_items || []).filter(i => !i.is_voided),
+      payments:    (folio.payments    || []).filter(p => p.status === 'completed'),
+    };
+  }
+  const billTotal = (folio.folio_items || []).filter(i => !i.is_voided).reduce((s, i) => s + (i.amount || 0), 0);
+  const billPaid  = (folio.payments    || []).filter(p => p.status === 'completed').reduce((s, p) => s + (p.amount || 0), 0);
+  const badge = !opts.badge ? null
+    : billTotal - billPaid <= 0 ? 'PAID'
+    : billPaid > 0              ? 'PART PAID'
+    :                             'UNPAID';
 
   const doc = new PDFDocument({
     size:    'A4',
     margins: { top: MARGIN, bottom: MARGIN, left: MARGIN, right: MARGIN },
     info: {
-      Title:   `Receipt - ${folio.folio_no || 'Folio'}`,
+      Title:   `${opts.docName || 'Receipt'} - ${folio.folio_no || 'Folio'}`,
       Author:  config.hotel_name || 'Hotel',
-      Subject: 'Folio Receipt',
+      Subject: opts.docName || 'Folio Receipt',
     },
   });
 
   const printedAt = new Date().toISOString();
 
-  let y = drawHeader(doc, config);
+  let y = drawHeader(doc, config, title, badge);
   rule(doc, y - 8, COLORS.border);
-  y = drawFolioMeta(doc, folio, y);
+  y = drawFolioMeta(doc, folio, y, opts.badge ? { badge: badge === 'PAID' ? 'Paid' : badge === 'PART PAID' ? 'Part paid' : 'Unpaid', date: new Date() } : null);
   rule(doc, y, COLORS.border);
   y += 12;
 
@@ -357,13 +380,31 @@ export const generateFolioReceipt = (folio, hotelConfig) => {
 
   y = drawChargesTable(doc, folio.folio_items || [], y);
   y += 8;
-  y = drawSummary(doc, folio, y);
-  y += 16;
-  drawPaymentsTable(doc, folio.payments || [], y);
+  if (opts.badge) {
+    // Invoice: what was charged, what has been paid, then what is still owed
+    if (y > doc.page.height - 150 && (folio.payments || []).length) { doc.addPage(); y = MARGIN; }
+    y = drawPaymentsTable(doc, folio.payments || [], y);
+    y += 8;
+    if (y > doc.page.height - 130) { doc.addPage(); y = MARGIN; }
+    drawSummary(doc, folio, y, true);
+  } else {
+    if (y > doc.page.height - 190) { doc.addPage(); y = MARGIN; }
+    y = drawSummary(doc, folio, y);
+    y += 16;
+    if (y > doc.page.height - 150 && (folio.payments || []).length) { doc.addPage(); y = MARGIN; }
+    drawPaymentsTable(doc, folio.payments || [], y);
+  }
   drawFooter(doc, config, printedAt);
 
   return doc;
 };
+
+/**
+ * Invoice: same layout as the receipt but titled INVOICE with a PAID / PART PAID / UNPAID
+ * tag, so it can be printed or sent for settled and unsettled bills alike.
+ */
+export const generateFolioInvoice = (folio, hotelConfig) =>
+  generateFolioReceipt(folio, hotelConfig, { title: 'INVOICE', badge: true, hideVoided: true, docName: 'Invoice' });
 
 /**
  * Buffers the full PDF into memory. Useful for email attachments.

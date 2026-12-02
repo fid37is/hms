@@ -226,15 +226,25 @@ export const getAllRooms = async (orgId, filters = {}) => {
   const today = new Date().toISOString().split('T')[0];
   const { data: upcoming } = await supabase
     .from('reservations')
-    .select('room_id, reservation_no, check_in_date, check_out_date, guests(full_name)')
+    .select('room_id, status, reservation_no, check_in_date, check_out_date, guests(full_name)')
     .eq('org_id', orgId)
-    .eq('status', 'confirmed')
+    .in('status', ['confirmed', 'checked_in'])
     .not('room_id', 'is', null)
     .or(`check_out_date.is.null,check_out_date.gte.${today}`);
 
-  // Build a map of room_id -> nearest upcoming reservation
+  // Build maps: room_id -> in-house stay, room_id -> nearest upcoming reservation
   const upcomingByRoom = {};
+  const currentByRoom  = {};
   for (const r of (upcoming || [])) {
+    if (r.status === 'checked_in') {
+      currentByRoom[r.room_id] = {
+        reservation_no: r.reservation_no,
+        check_in_date:  r.check_in_date,
+        check_out_date: r.check_out_date,
+        guest_name:     r.guests?.full_name || null,
+      };
+      continue;
+    }
     if (!upcomingByRoom[r.room_id] ||
         r.check_in_date < upcomingByRoom[r.room_id].check_in_date) {
       upcomingByRoom[r.room_id] = {
@@ -250,6 +260,7 @@ export const getAllRooms = async (orgId, filters = {}) => {
   return (data || []).map(room => ({
     ...room,
     upcoming_reservation: upcomingByRoom[room.id] || null,
+    current_reservation:  currentByRoom[room.id]  || null,
   }));
 };
 

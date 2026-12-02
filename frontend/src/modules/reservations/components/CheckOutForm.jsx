@@ -3,8 +3,10 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import * as resApi   from '../../../lib/api/reservationApi';
 import * as folioApi from '../../../lib/api/folioApi';
+import { printInvoice } from '../../../lib/api/folioApi';
 import { formatDate, formatCurrency } from '../../../utils/format';
 import LoadingSpinner from '../../../components/shared/LoadingSpinner';
+import { FileText } from 'lucide-react';
 import toast from 'react-hot-toast';
 
 const PAYMENT_METHODS = ['cash', 'card', 'bank_transfer', 'mobile_money'];
@@ -33,13 +35,20 @@ export default function CheckOutForm({ reservation: res, onSuccess, onExtend }) 
       setPayAmount(''); setPayNotes(''); setShowPay(false);
       refetch();
       qc.invalidateQueries(['folio-res', res.id]);
+      qc.invalidateQueries(['reservations']);
+      qc.invalidateQueries(['reservation', res.id]);
     },
     onError: (e) => toast.error(e.response?.data?.message || 'Payment failed'),
   });
 
   const checkOut = useMutation({
     mutationFn: () => resApi.checkOut(res.id),
-    onSuccess: () => { toast.success('Guest checked out'); onSuccess(); },
+    onSuccess: (r) => {
+      const due = r?.data?.data?.balance_due || 0;
+      toast.success(due > 0 ? `Guest checked out — ${formatCurrency(due)} still unsettled` : 'Guest checked out');
+      qc.invalidateQueries(['folio-res', res.id]);
+      onSuccess();
+    },
     // For an open stay the server posts any outstanding nights before checking the balance — reload the folio
     onError:   (e) => { toast.error(e.response?.data?.message || 'Check-out failed'); refetch(); },
   });
@@ -49,6 +58,13 @@ export default function CheckOutForm({ reservation: res, onSuccess, onExtend }) 
   const totalCharges  = folio?.total_charges  || 0;
   const totalPayments = folio?.total_payments  || 0;
   const balance       = folio?.balance         || 0;
+
+  const confirmCheckOut = () => {
+    if (balance > 0 && !window.confirm(
+      `${formatCurrency(balance)} is still unpaid. Check out ${res.guests?.full_name || 'the guest'} anyway?\n\nThe bill stays open and you can print an invoice and collect payment later.`
+    )) return;
+    checkOut.mutate();
+  };
 
   return (
     <div className="space-y-4" style={{paddingTop: 12}}>
@@ -82,7 +98,7 @@ export default function CheckOutForm({ reservation: res, onSuccess, onExtend }) 
         <div className="space-y-3 rounded-lg p-4"
           style={{ backgroundColor: 'var(--s-yellow-bg)', border: '1px solid var(--s-yellow-text)' }}>
           <p className="text-sm font-semibold" style={{ color: 'var(--s-yellow-text)' }}>
-            Outstanding balance of {formatCurrency(balance)} must be settled before check-out.
+            Outstanding balance of {formatCurrency(balance)}. Collect payment now, or check out and settle later — print an invoice to send to whoever is paying.
           </p>
           {!showPay ? (
             <button onClick={() => { setShowPay(true); setPayAmount(String(Math.round(balance / 100))); }}
@@ -125,6 +141,11 @@ export default function CheckOutForm({ reservation: res, onSuccess, onExtend }) 
       {/* Actions */}
       <div className="flex gap-2 justify-end">
         {folio && (
+          <button onClick={() => printInvoice({ folioId: folio.id })} className="btn-secondary text-sm flex items-center gap-1.5">
+            <FileText size={14} /> Print Invoice
+          </button>
+        )}
+        {folio && (
           <button onClick={() => navigate(`/folio/${folio.id}`)} className="btn-secondary text-sm">
             View Folio
           </button>
@@ -135,12 +156,11 @@ export default function CheckOutForm({ reservation: res, onSuccess, onExtend }) 
           </button>
         )}
         <button
-          onClick={() => checkOut.mutate()}
-          disabled={checkOut.isPending || balance > 0}
+          onClick={confirmCheckOut}
+          disabled={checkOut.isPending}
           className="btn-primary text-sm"
-          title={balance > 0 ? 'Settle balance first' : ''}
         >
-          {checkOut.isPending ? 'Checking out…' : 'Confirm Check-out'}
+          {checkOut.isPending ? 'Checking out…' : balance > 0 ? 'Check Out (Unsettled)' : 'Confirm Check-out'}
         </button>
       </div>
     </div>

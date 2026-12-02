@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Plus, CreditCard, XCircle } from 'lucide-react';
+import { ArrowLeft, Plus, CreditCard, XCircle, FileText } from 'lucide-react';
 import * as folioApi from '../../lib/api/folioApi';
 import LoadingSpinner from '../../components/shared/LoadingSpinner';
 import StatusBadge    from '../../components/shared/StatusBadge';
@@ -31,6 +31,7 @@ export default function FolioPage() {
       toast.success('Charge voided');
       setVoidItem(null); setVoidReason('');
       qc.invalidateQueries(['folio', id]);
+      qc.invalidateQueries(['reservations']);
     },
     onError: (e) => toast.error(e.response?.data?.message || 'Failed to void'),
   });
@@ -55,19 +56,24 @@ export default function FolioPage() {
             <StatusBadge status={folio.status} />
           </div>
           <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-            {folio.guests?.full_name} · {folio.reservations?.reservation_no}
+            {folio.reservation?.guest?.full_name} · {folio.reservation?.reservation_no}
           </p>
         </div>
-        {folio.status === 'open' && (
-          <div className="flex gap-2">
+        <div className="flex gap-2">
+          <button onClick={() => folioApi.printInvoice({ folioId: id })} className="btn-secondary">
+            <FileText size={14} /> Print Invoice
+          </button>
+          {folio.status === 'open' && folio.reservation?.status !== 'checked_out' && (
             <button onClick={() => setShowCharge(true)} className="btn-secondary">
               <Plus size={14} /> Add Charge
             </button>
+          )}
+          {folio.status === 'open' && balance > 0 && (
             <button onClick={() => setShowPayment(true)} className="btn-primary">
               <CreditCard size={14} /> Payment
             </button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {/* Balance summary */}
@@ -198,12 +204,12 @@ export default function FolioPage() {
 
       <SlidePanel open={showCharge} onClose={() => setShowCharge(false)} title="Add Charge">
         <AddChargeForm folioId={id}
-          onSuccess={() => { setShowCharge(false); qc.invalidateQueries(['folio', id]); }} />
+          onSuccess={() => { setShowCharge(false); qc.invalidateQueries(['folio', id]); qc.invalidateQueries(['reservations']); qc.invalidateQueries(['reservation']); }} />
       </SlidePanel>
 
       <SlidePanel open={showPayment} onClose={() => setShowPayment(false)} title="Record Payment">
         <PaymentForm folioId={id} balance={balance}
-          onSuccess={() => { setShowPayment(false); qc.invalidateQueries(['folio', id]); }} />
+          onSuccess={() => { setShowPayment(false); qc.invalidateQueries(['folio', id]); qc.invalidateQueries(['folio-res']); qc.invalidateQueries(['reservations']); qc.invalidateQueries(['reservation']); }} />
       </SlidePanel>
     </div>
   );

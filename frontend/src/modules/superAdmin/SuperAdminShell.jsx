@@ -67,7 +67,7 @@ export default function SuperAdminShell() {
       {/* Sidebar */}
       <nav style={{
         width: w, flexShrink: 0, transition: 'width 200ms ease',
-        background: '#0E0805',
+        background: '#0B0A09',
         borderRight: '1px solid rgba(255,255,255,0.06)',
         display: 'flex', flexDirection: 'column', overflowY: 'auto', overflowX: 'hidden',
       }}>

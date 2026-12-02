@@ -7,7 +7,7 @@ import { CURRENCY } from '../config/constants.js';
 const assembleFolio = async (orgId, folio) => {
   const [resResult, itemsResult, paymentsResult] = await Promise.all([
     supabase.from('reservations')
-      .select('id, reservation_no, check_in_date, check_out_date, rate_per_night, total_amount, guest_id')
+      .select('id, reservation_no, status, check_in_date, check_out_date, rate_per_night, total_amount, guest_id, room_id')
       .eq('org_id', orgId).eq('id', folio.reservation_id).single(),
     supabase.from('folio_items')
       .select('id, department, description, quantity, unit_price, amount, tax_amount, is_voided, void_reason, voided_at, posted_by, posted_at')
@@ -25,12 +25,69 @@ const assembleFolio = async (orgId, folio) => {
     guest = guestData;
   }
 
+  let room = null;
+  if (resResult.data?.room_id) {
+    const { data: roomData } = await supabase
+      .from('rooms').select('id, number')
+      .eq('org_id', orgId).eq('id', resResult.data.room_id).maybeSingle();
+    room = roomData;
+  }
+
   return {
     ...folio,
-    reservation: resResult.data ? { ...resResult.data, guest } : null,
+    reservation: resResult.data ? { ...resResult.data, guest, room } : null,
     folio_items: itemsResult.data  || [],
     payments:    paymentsResult.data || [],
   };
+};
+
+// Recompute the folio's stored totals from its items/payments, then push the result
+// back to the reservation so the reservation's payment status and amount paid always
+// match the folio (payments taken on the folio used to leave the reservation "Pending").
+// Also keeps a checked-out folio open while money is still owed, and closes it once settled.
+export const recalcFolioTotals = async (orgId, folioId) => {
+  const [{ data: items }, { data: pays }, { data: folio }] = await Promise.all([
+    supabase.from('folio_items').select('amount, is_voided').eq('org_id', orgId).eq('folio_id', folioId),
+    supabase.from('payments').select('amount, status').eq('org_id', orgId).eq('folio_id', folioId),
+    supabase.from('folios').select('id, status, reservation_id').eq('org_id', orgId).eq('id', folioId).maybeSingle(),
+  ]);
+
+  const charges  = (items || []).filter(i => !i.is_voided).reduce((s, i) => s + (i.amount || 0), 0);
+  const payments = (pays  || []).filter(p => p.status === 'completed').reduce((s, p) => s + (p.amount || 0), 0);
+  const balance  = charges - payments;
+  const hadRefund = (pays || []).some(p => p.status === 'refunded');
+
+  const folioUpdate = { total_charges: charges, total_payments: payments, balance };
+
+  if (folio?.reservation_id) {
+    const { data: res } = await supabase
+      .from('reservations').select('id, status, payment_status, amount_paid')
+      .eq('org_id', orgId).eq('id', folio.reservation_id).maybeSingle();
+
+    if (res && !['cancelled', 'no_show'].includes(res.status)) {
+      let paymentStatus = res.payment_status;
+      if (charges > 0) {
+        if (balance <= 0)                         paymentStatus = 'paid';
+        else if (payments === 0 && hadRefund)     paymentStatus = 'refunded';
+        else if (!(payments === 0 && res.payment_status === 'pending_transfer')) paymentStatus = 'pending';
+      }
+
+      if (paymentStatus !== res.payment_status || payments !== res.amount_paid) {
+        await supabase.from('reservations')
+          .update({ payment_status: paymentStatus, amount_paid: payments })
+          .eq('org_id', orgId).eq('id', res.id);
+      }
+
+      // After check-out the folio stays open only while a balance is owed
+      if (res.status === 'checked_out' && folio.status !== 'voided') {
+        if (balance > 0 && folio.status === 'closed') { folioUpdate.status = 'open'; folioUpdate.closed_at = null; }
+        if (balance <= 0 && folio.status === 'open')  { folioUpdate.status = 'closed'; folioUpdate.closed_at = new Date().toISOString(); }
+      }
+    }
+  }
+
+  await supabase.from('folios').update(folioUpdate).eq('org_id', orgId).eq('id', folioId);
+  return { total_charges: charges, total_payments: payments, balance };
 };
 
 export const getFolioByReservation = async (orgId, reservationId) => {
@@ -56,6 +113,8 @@ export const getFolioById = async (orgId, id) => {
 export const addCharge = async (orgId, folioId, payload, postedBy) => {
   const folio = await getFolioById(orgId, folioId);
   if (folio.status !== 'open') throw new AppError('Cannot add charges to a closed folio.', 409);
+  if (folio.reservation?.status === 'checked_out')
+    throw new AppError('Cannot add charges after check-out.', 409);
 
   const { description, department, quantity, unit_price } = payload;
   const amount = quantity * unit_price;
@@ -68,6 +127,7 @@ export const addCharge = async (orgId, folioId, payload, postedBy) => {
     .select().single();
 
   if (error) throw new AppError(`Failed to add charge: ${error.message}`, 500);
+  await recalcFolioTotals(orgId, folioId);
   return data;
 };
 
@@ -85,6 +145,7 @@ export const voidCharge = async (orgId, folioId, itemId, reason, voidedBy) => {
     .eq('org_id', orgId).eq('id', itemId).select().single();
 
   if (error) throw new AppError(`Failed to void charge: ${error.message}`, 500);
+  await recalcFolioTotals(orgId, folioId);
   return data;
 };
 
@@ -105,6 +166,7 @@ export const addPayment = async (orgId, folioId, payload, receivedBy) => {
     .select().single();
 
   if (error) throw new AppError(`Failed to record payment: ${error.message}`, 500);
+  await recalcFolioTotals(orgId, folioId);
   return data;
 };
 
@@ -119,6 +181,7 @@ export const refundPayment = async (orgId, folioId, paymentId, reason) => {
     .eq('org_id', orgId).eq('id', paymentId).select().single();
 
   if (error) throw new AppError(`Failed to refund: ${error.message}`, 500);
+  await recalcFolioTotals(orgId, folioId);
   return data;
 };
 

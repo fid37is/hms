@@ -234,9 +234,9 @@ function RatePlansSection({ typeId }) {
 }
 
 // ── Edit modal ─────────────────────────────────────────────
-function EditTypeModal({ type, onClose }) {
+function EditTypeModal({ type, initialTab = 'details', onClose }) {
   const qc = useQueryClient();
-  const [tab, setTab] = useState('details');
+  const [tab, setTab] = useState(initialTab);
   const [form, setForm] = useState({
     name:          type.name,
     description:   type.description || '',
@@ -348,10 +348,31 @@ function EditTypeModal({ type, onClose }) {
 }
 
 // ── Type card ──────────────────────────────────────────────
+// Same structure as the room card: header, stats strip, detail rows, actions.
+// Fixed height via .type-card so every card is identical.
+function TypeStripCell({ label, value, mono, last }) {
+  return (
+    <div className="px-2 py-2 min-w-0 text-center" style={last ? undefined : { borderRight: '1px solid var(--border-soft)' }}>
+      <p className="text-[10px] uppercase tracking-wider truncate" style={{ color: 'var(--text-muted)' }}>{label}</p>
+      <p className={`text-xs font-medium truncate mt-0.5 ${mono ? 'font-mono' : ''}`} style={{ color: 'var(--text-base)' }}>{value}</p>
+    </div>
+  );
+}
+
+function TypeRow({ label, children }) {
+  return (
+    <div className="flex items-baseline gap-2 min-w-0" style={{ minHeight: 20 }}>
+      <span className="text-xs w-16 flex-shrink-0" style={{ color: 'var(--text-muted)' }}>{label}</span>
+      <span className="text-xs min-w-0 flex-1" style={{ color: 'var(--text-base)' }}>{children}</span>
+    </div>
+  );
+}
+
 function TypeCard({ type, onEdit }) {
-  const qc      = useQueryClient();
-  const cover   = (type.media || []).find(m => m.type === 'image' || m.type === 'gif');
+  const qc        = useQueryClient();
+  const cover     = (type.media || []).find(m => m.type === 'image' || m.type === 'gif');
   const amenities = type.amenities || [];
+  const bed       = type.bed_type || null; // not stored yet; shows automatically if added later
 
   const del = useMutation({
     mutationFn: () => roomApi.deleteRoomType(type.id),
@@ -359,71 +380,51 @@ function TypeCard({ type, onEdit }) {
     onError:   (e) => toast.error(e.response?.data?.message || 'Cannot delete'),
   });
 
+  const stop = (fn) => (e) => { e.stopPropagation(); fn(); };
+
   return (
-    <div className="card flex flex-col overflow-hidden cursor-pointer" style={{ minHeight: 220 }}
-      onClick={() => onEdit(type)}>
+    <div className="card type-card flex flex-col overflow-hidden cursor-pointer transition-shadow hover:shadow-md"
+      style={{ borderTop: '3px solid var(--brand)' }}
+      onClick={() => onEdit(type, 'details')}>
 
-      {cover ? (
-        <div className="relative flex-shrink-0" style={{ height: 110 }}>
-          <img src={cover.url} alt={type.name} className="w-full h-full object-cover" />
-          <div className="absolute inset-0 pointer-events-none"
-            style={{ background: 'linear-gradient(to top, rgba(0,0,0,0.4) 0%, transparent 55%)' }} />
+      {/* Header: thumbnail slot + name */}
+      <div className="flex items-center gap-2.5 px-3 pt-3 pb-3 flex-shrink-0">
+        <div className="w-9 h-9 rounded-md overflow-hidden flex-shrink-0 flex items-center justify-center"
+          style={{ backgroundColor: 'var(--bg-subtle)', border: '1px solid var(--border-soft)', color: 'var(--text-muted)' }}>
+          {cover ? <img src={cover.url} alt="" className="w-full h-full object-cover" /> : <ImageOff size={14} />}
         </div>
-      ) : (
-        <div className="h-1 rounded-t-[inherit] flex-shrink-0" style={{ backgroundColor: 'var(--brand)' }} />
-      )}
+        <p className="text-sm font-semibold truncate min-w-0" style={{ color: 'var(--text-base)' }}>{type.name}</p>
+      </div>
 
-      <div className="flex flex-col flex-1 p-4 min-h-0">
-        <div className="flex items-start justify-between gap-2 mb-2">
-          <p className="text-sm font-semibold leading-tight" style={{ color: 'var(--text-base)' }}>{type.name}</p>
-          <div className="flex items-center gap-0.5 flex-shrink-0" onClick={e => e.stopPropagation()}>
-            <button onClick={() => onEdit(type)}
-              className="w-6 h-6 rounded flex items-center justify-center"
-              style={{ color: 'var(--text-muted)' }}
-              onMouseEnter={e => { e.currentTarget.style.backgroundColor = 'var(--bg-subtle)'; e.currentTarget.style.color = 'var(--text-base)'; }}
-              onMouseLeave={e => { e.currentTarget.style.backgroundColor = 'transparent'; e.currentTarget.style.color = 'var(--text-muted)'; }}>
-              <Pencil size={12} />
-            </button>
-            <button onClick={() => del.mutate()}
-              className="w-6 h-6 rounded flex items-center justify-center"
-              style={{ color: 'var(--text-muted)' }}
-              onMouseEnter={e => { e.currentTarget.style.backgroundColor = 'var(--s-red-bg)'; e.currentTarget.style.color = 'var(--s-red-text)'; }}
-              onMouseLeave={e => { e.currentTarget.style.backgroundColor = 'transparent'; e.currentTarget.style.color = 'var(--text-muted)'; }}>
-              <Trash2 size={12} />
-            </button>
-          </div>
-        </div>
+      {/* Stats strip */}
+      <div className="grid grid-cols-4 flex-shrink-0"
+        style={{ borderTop: '1px solid var(--border-soft)', borderBottom: '1px solid var(--border-soft)' }}>
+        <TypeStripCell label="Max"       value={type.max_occupancy ? `${type.max_occupancy} guests` : '—'} />
+        <TypeStripCell label="Bed"       value={bed || '—'} />
+        <TypeStripCell label="Amenities" value={amenities.length} />
+        <TypeStripCell label="Rate"      value={formatCurrency(type.base_rate)} mono last />
+      </div>
 
-        {type.description && (
-          <p className="text-xs mb-2 line-clamp-2" style={{ color: 'var(--text-muted)' }}>{type.description}</p>
-        )}
+      {/* Detail rows: fixed slots */}
+      <div className="px-3 py-2.5 flex-1 min-h-0 space-y-0.5 overflow-hidden">
+        <TypeRow label="About">
+          <span className="line-clamp-2 leading-5" style={{ minHeight: 40, display: '-webkit-box' }}>
+            {type.description || '—'}
+          </span>
+        </TypeRow>
+        <TypeRow label="Includes">
+          <span className="block truncate">
+            {amenities.length ? amenities.join(', ') : '—'}
+          </span>
+        </TypeRow>
+      </div>
 
-        <div className="flex flex-wrap gap-1 flex-1 content-start overflow-hidden">
-          {amenities.slice(0, 4).map(a => (
-            <span key={a} className="text-xs px-2 py-0.5 rounded-full flex-shrink-0"
-              style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-sub)', border: '1px solid var(--border-soft)' }}>
-              {a}
-            </span>
-          ))}
-          {amenities.length > 4 && (
-            <span className="text-xs px-2 py-0.5 rounded-full flex-shrink-0"
-              style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-muted)' }}>
-              +{amenities.length - 4}
-            </span>
-          )}
-        </div>
-
-        <div className="mt-auto pt-3 flex items-center justify-between flex-shrink-0"
-          style={{ borderTop: '1px solid var(--border-soft)' }}>
-          <div className="flex items-center gap-1" style={{ color: 'var(--text-muted)' }}>
-            <Users size={11} />
-            <span className="text-xs">{type.max_occupancy} guests</span>
-          </div>
-          <div className="text-right">
-            <p className="text-sm font-bold" style={{ color: 'var(--brand)' }}>{formatCurrency(type.base_rate)}</p>
-            <p className="text-xs" style={{ color: 'var(--text-muted)' }}>/night</p>
-          </div>
-        </div>
+      {/* Actions */}
+      <div className="card-actions px-3 pb-3 pt-2 flex-shrink-0" style={{ borderTop: '1px solid var(--border-soft)' }}>
+        <button className="card-action-btn" onClick={stop(() => onEdit(type, 'rates'))}>Rate Plans</button>
+        <button className="card-action-btn" onClick={stop(() => onEdit(type, 'cover'))}>Cover Photo</button>
+        <button className="card-action-btn" onClick={stop(() => onEdit(type, 'details'))}>Edit</button>
+        <button className="card-action-btn danger" disabled={del.isPending} onClick={stop(() => del.mutate())}>Delete</button>
       </div>
     </div>
   );
@@ -432,6 +433,8 @@ function TypeCard({ type, onEdit }) {
 // ── Panel ──────────────────────────────────────────────────
 export default function RoomTypesPanel({ types = [], isLoading, onAddNew }) {
   const [editType, setEditType] = useState(null);
+  const [editTab,  setEditTab]  = useState('details');
+  const openEdit = (type, tab = 'details') => { setEditTab(tab); setEditType(type); };
 
   if (isLoading) return <LoadingSpinner center />;
 
@@ -446,10 +449,11 @@ export default function RoomTypesPanel({ types = [], isLoading, onAddNew }) {
 
   return (
     <>
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-        {types.map(t => <TypeCard key={t.id} type={t} onEdit={setEditType} />)}
+      <div className="grid gap-3"
+        style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 380px), 1fr))' }}>
+        {types.map(t => <TypeCard key={t.id} type={t} onEdit={openEdit} />)}
       </div>
-      {editType && <EditTypeModal type={editType} onClose={() => setEditType(null)} />}
+      {editType && <EditTypeModal type={editType} initialTab={editTab} onClose={() => setEditType(null)} />}
     </>
   );
 }

@@ -224,3 +224,24 @@
   from { transform: translateY(100%); opacity: 0; }
   to   { transform: translateY(0);    opacity: 1; }
 }
+
+/* ─── Room & room-type cards: fixed size, never reflow with content ─── */
+.room-card { height: 308px; }
+.type-card { height: 292px; }
+.card-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+@media (min-width: 640px) {
+  .room-card { height: 268px; }
+  .type-card { height: 252px; }
+  .card-actions { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+.card-action-btn {
+  display: flex; align-items: center; justify-content: center;
+  height: 34px; padding: 0 6px; min-width: 0;
+  font-size: 11.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  border-radius: 6px; cursor: pointer;
+  background-color: var(--bg-subtle); color: var(--text-sub);
+  border: 1px solid var(--border-base);
+  transition: background-color .12s ease, color .12s ease, border-color .12s ease;
+}
+.card-action-btn:hover { background-color: var(--bg-muted); color: var(--text-base); border-color: var(--brand); }
+.card-action-btn.danger:hover { background-color: var(--s-red-bg); color: var(--s-red-text); border-color: var(--s-red-text); }
