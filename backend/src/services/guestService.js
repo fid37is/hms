@@ -44,7 +44,19 @@ export const searchGuests = async (orgId, query) => {
   return data;
 };
 
-export const createGuest = async (orgId, payload) => {
+// Empty strings from forms must become NULL — Postgres rejects '' for DATE and
+// CHECK-constrained columns, and blank optional fields shouldn't be stored as ''.
+const NULLABLE_FIELDS = ['email','phone','nationality','id_type','id_number','company_name','date_of_birth','address','notes'];
+const normalizeGuestPayload = (payload = {}) => {
+  const out = { ...payload };
+  for (const f of NULLABLE_FIELDS) {
+    if (f in out && (out[f] === '' || out[f] === undefined)) out[f] = null;
+  }
+  return out;
+};
+
+export const createGuest = async (orgId, rawPayload) => {
+  const payload = normalizeGuestPayload(rawPayload);
   if (payload.email) {
     const { data: existing } = await supabase
       .from('guests').select('id')
@@ -59,7 +71,8 @@ export const createGuest = async (orgId, payload) => {
   return data;
 };
 
-export const updateGuest = async (orgId, id, payload) => {
+export const updateGuest = async (orgId, id, rawPayload) => {
+  const payload = normalizeGuestPayload(rawPayload);
   await getGuestById(orgId, id);
 
   if (payload.email) {

@@ -16,8 +16,26 @@ export const getAllRoomTypes = async (orgId) => {
 
   if (error) throw new AppError('Failed to fetch room types.', 500);
 
+  // Attach each type's active rate plans so the booking site / staff forms can
+  // offer them (and show what each one means) without a second request per type.
+  const ids = types.map(t => t.id);
+  const plansByType = {};
+  if (ids.length) {
+    const { data: plans } = await supabase
+      .from('rate_plans')
+      .select('id, room_type_id, name, base_rate, is_refundable, cancellation_hours, prepayment_required, prepayment_percent, valid_from, valid_to, days_of_week')
+      .eq('org_id', orgId)
+      .eq('is_active', true)
+      .in('room_type_id', ids)
+      .order('base_rate');
+    for (const p of plans || []) {
+      (plansByType[p.room_type_id] ||= []).push({ ...p, rate_per_night: p.base_rate });
+    }
+  }
+
   return types.map(t => ({
     ...t,
+    rate_plans: plansByType[t.id] || [],
     photos: (t.media || [])
       .filter(m => m.type === 'image' || m.type === 'gif')
       .map(m => ({ url: m.url, path: m.path })),

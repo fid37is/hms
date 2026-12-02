@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import * as resApi from '../../../lib/api/reservationApi';
 import { formatDate, formatCurrency } from '../../../utils/format';
+import { calcDiscount } from '../../../utils/pricing';
 import toast from 'react-hot-toast';
 
 const PAYMENT_METHODS = ['cash', 'card', 'bank_transfer', 'mobile_money'];
@@ -23,7 +24,10 @@ export default function ExtendStayForm({ reservation: res, onSuccess, onClose })
   const extraNights = newCheckOut > currentCheckOut
     ? Math.ceil((new Date(newCheckOut) - new Date(currentCheckOut)) / 86400000)
     : 0;
-  const extraAmount = extraNights * res.rate_per_night;
+  const grossExtra    = extraNights * res.rate_per_night;
+  // A percentage discount on the booking also applies to the extra nights
+  const extraDiscount = res.discount_type === 'percent' ? calcDiscount(grossExtra, 'percent', res.discount_value) : 0;
+  const extraAmount   = grossExtra - extraDiscount;   // kobo
 
   const extend = useMutation({
     mutationFn: (payload) => resApi.extendStay(res.id, payload),
@@ -38,7 +42,8 @@ export default function ExtendStayForm({ reservation: res, onSuccess, onClose })
   const handleSubmit = () => {
     extend.mutate({
       new_check_out_date: newCheckOut,
-      paid_amount:    collectNow ? Number(paidAmount || 0) : 0,
+      // the field is in naira; the API takes kobo
+      paid_amount:    collectNow ? Math.round(Number(paidAmount || 0) * 100) : 0,
       payment_method: paymentMethod,
       payment_notes:  paymentNotes,
     });
@@ -87,6 +92,12 @@ export default function ExtendStayForm({ reservation: res, onSuccess, onClose })
             <span style={{ color: 'var(--text-muted)' }}>New check-out</span>
             <span className="font-medium" style={{ color: 'var(--brand)' }}>{formatDate(newCheckOut)}</span>
           </div>
+          {extraDiscount > 0 && (
+            <div className="flex justify-between text-sm">
+              <span style={{ color: 'var(--text-muted)' }}>Discount ({res.discount_value}%)</span>
+              <span className="font-medium" style={{ color: 'var(--brand)' }}>− {formatCurrency(extraDiscount)}</span>
+            </div>
+          )}
           <div className="flex justify-between text-sm font-semibold pt-1" style={{ borderTop: '1px solid var(--border-soft)' }}>
             <span style={{ color: 'var(--text-base)' }}>Extra charges</span>
             <span style={{ color: 'var(--brand)' }}>{formatCurrency(extraAmount)}</span>
@@ -110,13 +121,13 @@ export default function ExtendStayForm({ reservation: res, onSuccess, onClose })
               <div className="grid grid-cols-2 gap-3">
                 <div className="form-group">
                   <label className="label">Amount (₦)</label>
-                  <input type="number" className="input" min="0" max={extraAmount}
+                  <input type="number" className="input" min="0" max={extraAmount / 100}
                     value={paidAmount}
                     onChange={e => setPaidAmount(e.target.value)}
-                    placeholder={String(extraAmount)} />
-                  {Number(paidAmount) < extraAmount && paidAmount !== '' && (
+                    placeholder={String(extraAmount / 100)} />
+                  {Number(paidAmount) * 100 < extraAmount && paidAmount !== '' && (
                     <p className="text-xs mt-1" style={{ color: 'var(--s-yellow-text)' }}>
-                      Partial — {formatCurrency(extraAmount - Number(paidAmount))} still outstanding
+                      Partial — {formatCurrency(extraAmount - Number(paidAmount) * 100)} still outstanding
                     </p>
                   )}
                 </div>

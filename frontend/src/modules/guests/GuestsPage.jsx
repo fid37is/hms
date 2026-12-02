@@ -190,7 +190,13 @@ export default function GuestsPage() {
       <SlidePanel open={panelOpen} onClose={closePanel} title={panelTitle}>
         <GuestForm
           guest={panel?.guest}
-          onSuccess={() => { closePanel(); qc.invalidateQueries(['guests']); }}
+          onSuccess={() => {
+            closePanel();
+            qc.invalidateQueries(['guests']);
+            qc.invalidateQueries(['reservations']);
+            qc.invalidateQueries(['rooms']);
+            qc.invalidateQueries(['rooms-available']);
+          }}
           onClose={closePanel}
         />
       </SlidePanel>

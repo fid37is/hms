@@ -112,7 +112,6 @@ export const publicCreateReservation = async (req, res, next) => {
       room_type_id, rate_plan_id,
       adults, children,
       special_requests,
-      rate_per_night,
       payment_method,
     } = req.body;
 
@@ -183,14 +182,26 @@ export const publicCreateReservation = async (req, res, next) => {
       }
     }
 
-    let nightRate = rate_per_night;
-    if (!nightRate && rate_plan_id) {
+    // Rate: never trust a client-sent price. Use the chosen rate plan's rate when
+    // one was picked, otherwise the room type's base rate.
+    let nightRate  = null;
+    let ratePlanId = null;
+
+    if (rate_plan_id) {
       const { data: ratePlan } = await supabase
         .from('rate_plans')
-        .select('base_rate')
+        .select('id, base_rate, room_type_id, is_active')
+        .eq('org_id', req.orgId)
         .eq('id', rate_plan_id)
         .single();
-      if (ratePlan) nightRate = ratePlan.base_rate;
+
+      if (!ratePlan || !ratePlan.is_active)
+        throw new AppError('The selected rate is no longer available.', 409);
+      if (room_type_id && ratePlan.room_type_id !== room_type_id)
+        throw new AppError('The selected rate does not belong to this room type.', 422);
+
+      nightRate  = ratePlan.base_rate;
+      ratePlanId = ratePlan.id;
     }
 
     if (!nightRate && room_type_id) {
@@ -208,6 +219,7 @@ export const publicCreateReservation = async (req, res, next) => {
       guest_id,
       room_id:          null,
       room_type_id,
+      rate_plan_id:     ratePlanId,
       check_in_date:    checkIn,
       check_out_date:   checkOut,
       adults:           adults   || 1,

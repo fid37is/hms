@@ -4,6 +4,7 @@
   import { auditCreate, auditUpdate } from './auditService.js';
   import { AppError }             from '../middleware/errorHandler.js';
   import { RESERVATION_STATUS, ROOM_STATUS } from '../config/constants.js';
+  import { calcDiscount, priceStay, resolveRatePlan } from './pricingService.js';
 
   const getNightCount = (checkIn, checkOut) =>
     Math.ceil((new Date(checkOut) - new Date(checkIn)) / (1000 * 60 * 60 * 24));
@@ -31,6 +32,7 @@
       .select(`id, reservation_no, check_in_date, check_out_date, actual_check_in, actual_check_out,
         status, booking_source, rate_per_night, total_amount, deposit_amount, deposit_paid,
         payment_status, payment_method, payment_ref, amount_paid, room_type_id,
+        rate_plan_id, rate_plan_name, discount_type, discount_value, discount_amount, discount_reason,
         adults, children, special_requests, created_at,
         guests!guest_id ( id, full_name, email, phone, category ),
         rooms!room_id ( id, number, floor, room_types ( id, name ) )`,
@@ -64,6 +66,7 @@
       .select(`id, reservation_no, check_in_date, check_out_date, actual_check_in, actual_check_out,
         status, booking_source, rate_per_night, total_amount, deposit_amount, deposit_paid,
         payment_status, payment_method, payment_ref, amount_paid, room_type_id,
+        rate_plan_id, rate_plan_name, discount_type, discount_value, discount_amount, discount_reason,
         adults, children, special_requests, notes, cancel_reason, cancelled_at, created_at, updated_at,
         guests!guest_id ( id, full_name, email, phone, nationality, id_type, id_number, category, loyalty_points ),
         rooms!room_id ( id, number, floor, room_types ( id, name, base_rate, amenities ) )`)
@@ -77,8 +80,9 @@
 
   export const createReservation = async (orgId, payload, createdBy) => {
     const { guest_id, room_id, check_in_date, check_out_date,
-            adults, children, booking_source, rate_per_night, deposit_amount,
+            adults, children, booking_source, deposit_amount,
             special_requests, notes } = payload;
+    let { rate_per_night } = payload;
 
     const { data: guest } = await supabase
       .from('guests').select('id, category').eq('org_id', orgId).eq('id', guest_id).single();
@@ -118,6 +122,19 @@
 
     const nights = getNightCount(check_in_date, check_out_date);
 
+    // Rate plan: when chosen, the plan's rate is authoritative (never trust a client-sent rate)
+    const ratePlan = await resolveRatePlan(orgId, resolvedRoomTypeId, payload.rate_plan_id);
+    if (ratePlan) rate_per_night = ratePlan.base_rate;
+
+    // Optional discount (permission is enforced in the controller)
+    const discountType  = payload.discount_type  || null;
+    const discountValue = discountType ? Number(payload.discount_value) || 0 : null;
+    const { gross, discount_amount, net } = priceStay({
+      rate: rate_per_night, nights, discount_type: discountType, discount_value: discountValue,
+    });
+    if (discount_amount > 0 && !String(payload.discount_reason || '').trim())
+      throw new AppError('A reason is required when applying a discount.', 422);
+
     const { data, error } = await supabase
       .from('reservations')
       .insert({
@@ -132,7 +149,14 @@
         status:          RESERVATION_STATUS.CONFIRMED,
         booking_source:  booking_source || 'walk_in',
         rate_per_night,
-        total_amount:    rate_per_night * nights,
+        rate_plan_id:    ratePlan?.id   || null,
+        rate_plan_name:  ratePlan?.name || null,
+        discount_type:   discount_amount > 0 ? discountType  : null,
+        discount_value:  discount_amount > 0 ? discountValue : null,
+        discount_amount,
+        discount_reason: discount_amount > 0 ? String(payload.discount_reason).trim() : null,
+        discount_by:     discount_amount > 0 ? (createdBy || null) : null,
+        total_amount:    net,
         deposit_amount:  deposit_amount || 0,
         deposit_paid:    (deposit_amount || 0) > 0,
         special_requests: special_requests || null,
@@ -147,7 +171,10 @@
       if (error.code === '23505') throw new AppError('Duplicate reservation.', 409);
       throw new AppError('Failed to create reservation.', 500);
     }
-    auditCreate(orgId, createdBy, 'reservations', data.id, { reservation_no: data.reservation_no, guest_id, check_in_date, check_out_date });
+    auditCreate(orgId, createdBy, 'reservations', data.id, {
+      reservation_no: data.reservation_no, guest_id, check_in_date, check_out_date,
+      rate_plan: ratePlan?.name || null, gross, discount_amount, discount_reason: payload.discount_reason || null,
+    });
     return data;
   };
 
@@ -168,9 +195,17 @@
         if (!available) throw new AppError('Room not available for selected dates.', 409);
       }
 
-      if (payload.check_in_date || payload.check_out_date) {
+      if (payload.check_in_date || payload.check_out_date || payload.rate_per_night) {
         const nights = getNightCount(checkIn, checkOut);
-        payload.total_amount = (payload.rate_per_night || reservation.rate_per_night) * nights;
+        const rate   = payload.rate_per_night || reservation.rate_per_night;
+        // keep the discount (percent re-derived, fixed capped) when dates change
+        const { discount_amount, net } = priceStay({
+          rate, nights,
+          discount_type:  reservation.discount_type,
+          discount_value: reservation.discount_value,
+        });
+        payload.total_amount     = net;
+        payload.discount_amount  = discount_amount;
       }
     }
 
@@ -192,14 +227,21 @@
     if (!reservation.rooms?.id)
       throw new AppError('No room assigned. Assign a room before check-in.', 409);
 
-    const nights     = getNightCount(reservation.check_in_date, reservation.check_out_date);
-    const totalDue   = reservation.rate_per_night * nights;
+    const nights = getNightCount(reservation.check_in_date, reservation.check_out_date);
+    // Net of any discount: this is what the guest actually owes for the room
+    const { gross: grossDue, discount_amount: discountAmt, net: totalDue } = priceStay({
+      rate: reservation.rate_per_night, nights,
+      discount_type:  reservation.discount_type,
+      discount_value: reservation.discount_value,
+    });
+    const depositCredit = reservation.deposit_paid ? (reservation.deposit_amount || 0) : 0;
 
-    if (payment_mode === 'full' && paid_amount < totalDue)
-      throw new AppError(`Full payment requires ${totalDue}. Received ${paid_amount}.`, 400);
+    // Deposit already counts toward the bill, so 'full' = net total minus deposit
+    if (payment_mode === 'full' && paid_amount + depositCredit < totalDue)
+      throw new AppError(`Full payment requires ${Math.max(0, totalDue - depositCredit)}. Received ${paid_amount}.`, 400);
 
     // Determine payment_status from what was collected
-    const newAmountPaid = paid_amount + (reservation.deposit_paid ? (reservation.deposit_amount || 0) : 0);
+    const newAmountPaid = paid_amount + depositCredit;
     const newPaymentStatus =
       payment_mode === 'pay_later' ? 'pending' :
       newAmountPaid >= totalDue   ? 'paid'    : 'pending';
@@ -212,6 +254,8 @@
         actual_check_in: new Date().toISOString(),
         amount_paid:     newAmountPaid,
         payment_status:  newPaymentStatus,
+        total_amount:    totalDue,
+        discount_amount: discountAmt,
         ...(payment_method && payment_method !== 'on_arrival' ? { payment_method } : {}),
       })
       .eq('org_id', orgId).eq('id', id).select().single();
@@ -230,12 +274,14 @@
 
     if (folioErr) throw new AppError('Check-in succeeded but failed to create folio.', 500);
 
-    // Post room charge for full stay
+    // Post room charge for full stay (net of discount — the discount is spelled out in the description)
     await supabase.from('folio_items').insert({
       org_id:      orgId,
       folio_id:    folio.id,
       department:  'room',
-      description: `Room ${reservation.rooms.number} — ${nights} night${nights > 1 ? 's' : ''} @ ${reservation.rate_per_night}`,
+      description: `Room ${reservation.rooms.number} — ${nights} night${nights > 1 ? 's' : ''} @ ${reservation.rate_per_night}`
+        + (reservation.rate_plan_name ? ` [${reservation.rate_plan_name}]` : '')
+        + (discountAmt > 0 ? ` less discount ${discountAmt}${reservation.discount_reason ? ` (${reservation.discount_reason})` : ''}` : ''),
       quantity:    nights,
       unit_price:  reservation.rate_per_night,
       amount:      totalDue,
@@ -299,13 +345,21 @@
     if (!available) throw new AppError('Room not available for the extension period.', 409);
 
     const extraNights  = getNightCount(oldCheckOut, new_check_out_date);
-    const extraAmount  = extraNights * reservation.rate_per_night;
+    const grossExtra   = extraNights * reservation.rate_per_night;
+    // A percentage discount carries over to the extra nights; a fixed one doesn't
+    const extraDiscount = reservation.discount_type === 'percent'
+      ? calcDiscount(grossExtra, 'percent', reservation.discount_value) : 0;
+    const extraAmount  = grossExtra - extraDiscount;
     const newTotal     = reservation.total_amount + extraAmount;
 
     // Update reservation dates and total
     const { data, error } = await supabase
       .from('reservations')
-      .update({ check_out_date: new_check_out_date, total_amount: newTotal })
+      .update({
+        check_out_date:  new_check_out_date,
+        total_amount:    newTotal,
+        discount_amount: (reservation.discount_amount || 0) + extraDiscount,
+      })
       .eq('org_id', orgId).eq('id', id).select().single();
 
     if (error) throw new AppError('Failed to extend stay.', 500);
@@ -319,7 +373,8 @@
         org_id:      orgId,
         folio_id:    folio.id,
         department:  'room',
-        description: `Stay extension — ${extraNights} night${extraNights > 1 ? 's' : ''} @ ${reservation.rate_per_night}`,
+        description: `Stay extension — ${extraNights} night${extraNights > 1 ? 's' : ''} @ ${reservation.rate_per_night}`
+          + (extraDiscount > 0 ? ` less discount ${extraDiscount}` : ''),
         quantity:    extraNights,
         unit_price:  reservation.rate_per_night,
         amount:      extraAmount,
@@ -346,7 +401,7 @@
 
     return {
       ...data,
-      extension: { extra_nights: extraNights, extra_amount: extraAmount, paid_amount },
+      extension: { extra_nights: extraNights, extra_amount: extraAmount, extra_discount: extraDiscount, paid_amount },
     };
   };
 
@@ -405,21 +460,199 @@
     return data;
   };
 
-  export const assignRoom = async (orgId, reservationId, roomId) => {
+  // ── Assign / change room ─────────────────────────────────────────────────────
+  // Works for confirmed reservations (assign or swap before arrival) and for
+  // checked-in stays (move a guest mid-stay, e.g. when a room goes bad).
+  //   options.reason          – why the room is being changed (audit trail)
+  //   options.old_room_status – status to put the vacated room in when the guest
+  //                             is already in-house (default 'dirty')
+  //   options.keep_rate       – keep the booked rate (default true). When false the
+  //                             new room type's base rate is applied to the
+  //                             remaining nights.
+  export const assignRoom = async (orgId, reservationId, roomId, options = {}, changedBy = null) => {
+    const { reason = null, old_room_status = ROOM_STATUS.DIRTY, keep_rate = true } = options;
     const reservation = await getReservationById(orgId, reservationId);
 
     if (![RESERVATION_STATUS.CONFIRMED, RESERVATION_STATUS.CHECKED_IN].includes(reservation.status))
       throw new AppError('Cannot assign room to this reservation.', 409);
 
+    const oldRoom = reservation.rooms || null;
+    if (oldRoom?.id === roomId)
+      throw new AppError('Guest is already assigned to this room.', 409);
+
+    const { data: newRoom } = await supabase
+      .from('rooms')
+      .select('id, number, type_id, status, is_blocked, room_types ( id, name, base_rate )')
+      .eq('org_id', orgId).eq('id', roomId).single();
+
+    if (!newRoom) throw new AppError('Room not found.', 404);
+    if (newRoom.is_blocked) throw new AppError('Room is blocked.', 409);
+    if ([ROOM_STATUS.OUT_OF_ORDER, ROOM_STATUS.MAINTENANCE].includes(newRoom.status))
+      throw new AppError(`Room ${newRoom.number} is ${newRoom.status.replace(/_/g, ' ')} and cannot be assigned.`, 409);
+
+    const isInHouse = reservation.status === RESERVATION_STATUS.CHECKED_IN;
+    // For an in-house guest only the remaining nights matter
+    const today     = new Date().toISOString().split('T')[0];
+    const fromDate  = isInHouse && today > reservation.check_in_date ? today : reservation.check_in_date;
+
     const available = await checkRoomAvailability(
-      orgId, roomId, reservation.check_in_date, reservation.check_out_date, reservationId);
+      orgId, roomId, fromDate, reservation.check_out_date, reservationId);
     if (!available) throw new AppError('Room not available for reservation dates.', 409);
 
+    if (isInHouse && newRoom.status === ROOM_STATUS.OCCUPIED)
+      throw new AppError(`Room ${newRoom.number} is currently occupied.`, 409);
+
+    const update = { room_id: roomId, room_type_id: newRoom.type_id };
+
+    if (!keep_rate && newRoom.room_types?.base_rate != null) {
+      const newRate = newRoom.room_types.base_rate;
+      update.rate_per_night = newRate;
+      let gross;
+      if (isInHouse) {
+        // Already-consumed nights keep the old rate; remaining nights use the new one
+        const usedNights      = Math.max(0, getNightCount(reservation.check_in_date, fromDate));
+        const remainingNights = getNightCount(fromDate, reservation.check_out_date);
+        gross = reservation.rate_per_night * usedNights + newRate * remainingNights;
+      } else {
+        gross = newRate * getNightCount(reservation.check_in_date, reservation.check_out_date);
+      }
+      // keep any discount (percent re-derived, fixed capped)
+      const d = priceStay({ rate: 1, nights: gross, discount_type: reservation.discount_type, discount_value: reservation.discount_value });
+      update.total_amount    = d.net;
+      update.discount_amount = d.discount_amount;
+      update.rate_plan_id    = null;
+      update.rate_plan_name  = null;
+    }
+
     const { data, error } = await supabase
-      .from('reservations').update({ room_id: roomId })
+      .from('reservations').update(update)
       .eq('org_id', orgId).eq('id', reservationId).select().single();
 
     if (error) throw new AppError('Failed to assign room.', 500);
+
+    if (isInHouse) {
+      // Occupy the new room, release the old one in the requested state
+      await supabase.from('rooms').update({ status: ROOM_STATUS.OCCUPIED })
+        .eq('org_id', orgId).eq('id', roomId);
+
+      if (oldRoom?.id) {
+        await supabase.from('rooms').update({ status: old_room_status })
+          .eq('org_id', orgId).eq('id', oldRoom.id);
+      }
+
+      // Keep the folio's room-charge description accurate
+      if (oldRoom?.number) {
+        const { data: items } = await supabase
+          .from('folio_items').select('id, description')
+          .eq('org_id', orgId).eq('reference_id', reservationId).eq('department', 'room');
+        for (const item of items || []) {
+          if (item.description?.includes(`Room ${oldRoom.number}`)) {
+            await supabase.from('folio_items')
+              .update({ description: item.description.replace(`Room ${oldRoom.number}`, `Room ${newRoom.number}`) })
+              .eq('id', item.id);
+          }
+        }
+      }
+    }
+
+    auditUpdate(orgId, changedBy, 'reservations', reservationId,
+      { room_id: oldRoom?.id || null, room_number: oldRoom?.number || null },
+      { room_id: roomId, room_number: newRoom.number, reason, old_room_status: oldRoom ? old_room_status : null });
+
+    return { ...data, room_number: newRoom.number, previous_room_number: oldRoom?.number || null };
+  };
+
+  // ── Folio totals ─────────────────────────────────────────────────────────────
+  // Recompute stored totals from the line items/payments so balance is right
+  // whether or not a DB trigger also maintains it.
+  const recalcFolioTotals = async (orgId, folioId) => {
+    const [{ data: items }, { data: pays }] = await Promise.all([
+      supabase.from('folio_items').select('amount, is_voided').eq('org_id', orgId).eq('folio_id', folioId),
+      supabase.from('payments').select('amount, status').eq('org_id', orgId).eq('folio_id', folioId),
+    ]);
+    const charges  = (items || []).filter(i => !i.is_voided).reduce((s, i) => s + (i.amount || 0), 0);
+    const payments = (pays  || []).filter(p => p.status === 'completed').reduce((s, p) => s + (p.amount || 0), 0);
+    await supabase.from('folios')
+      .update({ total_charges: charges, total_payments: payments, balance: charges - payments })
+      .eq('org_id', orgId).eq('id', folioId);
+  };
+
+  // ── Apply / change / remove a discount ───────────────────────────────────────
+  // Works on confirmed reservations (just updates the booking) and on checked-in
+  // stays (also reduces the room charge on the open folio so the guest pays less).
+  //   discount_type 'none' removes any discount.
+  export const applyDiscount = async (orgId, id, { discount_type, discount_value, reason }, appliedBy = null) => {
+    const reservation = await getReservationById(orgId, id);
+
+    if (![RESERVATION_STATUS.CONFIRMED, RESERVATION_STATUS.CHECKED_IN].includes(reservation.status))
+      throw new AppError('Discounts can only be changed on confirmed or in-house reservations.', 409);
+
+    const isInHouse = reservation.status === RESERVATION_STATUS.CHECKED_IN;
+    const nights    = getNightCount(reservation.check_in_date, reservation.check_out_date);
+    const type      = discount_type === 'none' ? null : discount_type;
+    const value     = type ? Number(discount_value) || 0 : null;
+
+    if (type === 'percent' && value > 100) throw new AppError('Percentage discount cannot exceed 100%.', 422);
+
+    const { gross, discount_amount: newDiscount, net } = priceStay({
+      rate: reservation.rate_per_night, nights, discount_type: type, discount_value: value,
+    });
+    if (newDiscount > 0 && !String(reason || '').trim())
+      throw new AppError('A reason is required when applying a discount.', 422);
+
+    const oldDiscount = reservation.discount_amount || 0;
+    const delta       = newDiscount - oldDiscount;   // >0 = guest now owes less
+
+    const update = {
+      discount_type:   newDiscount > 0 ? type  : null,
+      discount_value:  newDiscount > 0 ? value : null,
+      discount_amount: newDiscount,
+      discount_reason: newDiscount > 0 ? String(reason).trim() : null,
+      discount_by:     newDiscount > 0 ? appliedBy : null,
+      total_amount:    net,
+    };
+
+    if (isInHouse) {
+      const { data: folio } = await supabase
+        .from('folios').select('id, status')
+        .eq('org_id', orgId).eq('reservation_id', id).eq('status', 'open').maybeSingle();
+
+      if (!folio) throw new AppError('No open folio found for this stay.', 409);
+
+      const { data: items } = await supabase
+        .from('folio_items').select('id, amount, description')
+        .eq('org_id', orgId).eq('folio_id', folio.id).eq('department', 'room').eq('is_voided', false)
+        .eq('reference_id', id).order('posted_at', { ascending: true });
+
+      if (!items?.length) throw new AppError('No room charge found on the folio.', 409);
+
+      // Spread the change over the room lines (earliest first): a bigger discount
+      // lowers them, a smaller one raises the first line back up.
+      let remaining = delta;
+      for (const item of items) {
+        if (remaining === 0) break;
+        const newAmount = Math.max(0, item.amount - remaining);
+        remaining      -= (item.amount - newAmount);
+        const tag = newDiscount > 0 ? ` | discount ${newDiscount}${reason ? ` (${String(reason).trim()})` : ''}` : '';
+        const base = (item.description || '').split(' | discount')[0].replace(/ less discount .*$/, '');
+        await supabase.from('folio_items')
+          .update({ amount: newAmount, description: base + tag })
+          .eq('id', item.id);
+      }
+      await recalcFolioTotals(orgId, folio.id);
+
+      // Re-evaluate payment status against the new total
+      update.payment_status = (reservation.amount_paid || 0) >= net ? 'paid' : 'pending';
+    }
+
+    const { data, error } = await supabase
+      .from('reservations').update(update).eq('org_id', orgId).eq('id', id).select().single();
+    if (error) throw new AppError('Failed to apply discount.', 500);
+
+    auditUpdate(orgId, appliedBy, 'reservations', id,
+      { discount_amount: oldDiscount, total_amount: reservation.total_amount },
+      { discount_type: type, discount_value: value, discount_amount: newDiscount, total_amount: net, gross, reason: reason || null });
+
     return data;
   };
 

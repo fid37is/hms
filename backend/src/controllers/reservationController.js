@@ -7,7 +7,7 @@ import {
   notifyGuestCheckedOut,
   notifyGuestCancelled,
 } from '../services/guestNotificationService.js';
-import { sendSuccess, sendCreated, sendPaginated } from '../utils/response.js';
+import { sendSuccess, sendCreated, sendPaginated, sendForbidden } from '../utils/response.js';
 
 export const getAllReservations = async (req, res, next) => {
   try {
@@ -29,8 +29,16 @@ export const getReservationById = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+// Admins / '*' / billing:discount may grant discounts
+const canDiscount = (user) =>
+  user?.role?.toLowerCase() === 'admin' ||
+  (user?.permissions || []).includes('*') ||
+  (user?.permissions || []).includes('billing:discount');
+
 export const createReservation = async (req, res, next) => {
   try {
+    if (req.body.discount_type && Number(req.body.discount_value) > 0 && !canDiscount(req.user))
+      return sendForbidden(res, 'You do not have permission to apply discounts. Required: billing:discount');
     const data = await reservationService.createReservation(req.orgId, req.body, req.user.sub);
     notify(req.app, {
       orgId: req.orgId,
@@ -94,6 +102,16 @@ export const checkOut = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+export const applyDiscount = async (req, res, next) => {
+  try {
+    const { discount_type, discount_value, reason } = req.body;
+    const data = await reservationService.applyDiscount(
+      req.orgId, req.params.id, { discount_type, discount_value, reason }, req.user.sub
+    );
+    return sendSuccess(res, data, discount_type === 'none' ? 'Discount removed.' : 'Discount applied.');
+  } catch (err) { next(err); }
+};
+
 export const extendStay = async (req, res, next) => {
   try {
     const { new_check_out_date, paid_amount, payment_method, payment_notes } = req.body;
@@ -128,8 +146,11 @@ export const cancelReservation = async (req, res, next) => {
 
 export const assignRoom = async (req, res, next) => {
   try {
-    const data = await reservationService.assignRoom(req.orgId, req.params.id, req.body.room_id);
-    return sendSuccess(res, data, 'Room assigned.');
+    const { room_id, reason, old_room_status, keep_rate } = req.body;
+    const data = await reservationService.assignRoom(
+      req.orgId, req.params.id, room_id, { reason, old_room_status, keep_rate }, req.user?.sub
+    );
+    return sendSuccess(res, data, 'Room updated.');
   } catch (err) { next(err); }
 };
 

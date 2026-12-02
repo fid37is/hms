@@ -1,9 +1,10 @@
 // src/modules/reservations/components/ReservationDetail.jsx
 import { useQuery } from '@tanstack/react-query';
-import { LogIn, LogOut, BedDouble, User, Calendar, CreditCard, FileText, Expand } from 'lucide-react';
+import { LogIn, LogOut, BedDouble, ArrowLeftRight, Percent, Tag, User, Calendar, CreditCard, FileText, Expand } from 'lucide-react';
 import * as resApi from '../../../lib/api/reservationApi';
 import StatusBadge from '../../../components/shared/StatusBadge';
 import { formatCurrency, formatDate, formatDateTime } from '../../../utils/format';
+import { useAuthStore } from '../../../store/authStore';
 
 const PAYMENT_STATUS_STYLE = {
   pending:          { color: 'var(--s-yellow-text)', bg: 'var(--s-yellow-bg)', label: 'Pending' },
@@ -42,6 +43,7 @@ export default function ReservationDetail({ reservation: r, onAction }) {
   });
 
   const res = data || r;
+  const canDiscount = useAuthStore(s => s.hasPermission('billing:discount'));
   const nights = Math.ceil((new Date(res.check_out_date) - new Date(res.check_in_date)) / 86400000);
   const payStyle = PAYMENT_STATUS_STYLE[res.payment_status] || PAYMENT_STATUS_STYLE.pending;
 
@@ -88,6 +90,7 @@ export default function ReservationDetail({ reservation: r, onAction }) {
           <InfoRow label="Adults"    value={res.adults} />
           {res.children > 0 && <InfoRow label="Children" value={res.children} />}
           <InfoRow label="Source"    value={res.booking_source?.replace(/_/g, ' ')} />
+          <InfoRow label="Rate plan" value={res.rate_plan_name || 'Standard rate'} />
         </Section>
 
         {/* Guest */}
@@ -101,7 +104,16 @@ export default function ReservationDetail({ reservation: r, onAction }) {
         {/* Financials */}
         <Section icon={CreditCard} title="Financials">
           <InfoRow label="Rate / night"  value={formatCurrency(res.rate_per_night)} />
-          <InfoRow label="Total"         value={formatCurrency(res.total_amount)} />
+          {res.discount_amount > 0 && (
+            <>
+              <InfoRow label="Subtotal" value={formatCurrency((res.total_amount || 0) + res.discount_amount)} />
+              <InfoRow
+                label={`Discount${res.discount_type === 'percent' ? ` (${res.discount_value}%)` : ''}`}
+                value={`− ${formatCurrency(res.discount_amount)}`} />
+              <InfoRow label="Reason" value={res.discount_reason} />
+            </>
+          )}
+          <InfoRow label={res.discount_amount > 0 ? 'Total payable' : 'Total'} value={formatCurrency(res.total_amount)} />
           {res.deposit_amount > 0 && <InfoRow label="Deposit" value={formatCurrency(res.deposit_amount)} />}
           {res.amount_paid > 0    && <InfoRow label="Paid"    value={formatCurrency(res.amount_paid)} />}
           <InfoRow label="Payment method" value={res.payment_method?.replace(/_/g, ' ')} />
@@ -136,8 +148,18 @@ export default function ReservationDetail({ reservation: r, onAction }) {
 
       {/* Action footer — contextual buttons based on status */}
       {['confirmed','checked_in'].includes(res.status) && (
-        <div className="px-5 py-3 flex items-center gap-2 flex-shrink-0"
+        <div className="px-5 py-3 flex items-center gap-2 flex-shrink-0 flex-wrap"
           style={{ borderTop: '1px solid var(--border-soft)' }}>
+          {canDiscount && (
+            <button className="btn-ghost text-sm flex items-center gap-2 justify-center"
+              onClick={() => onAction('discount')}>
+              <Percent size={14} /> {res.discount_amount > 0 ? 'Edit Discount' : 'Discount'}
+            </button>
+          )}
+          <button className="btn-ghost text-sm flex items-center gap-2 justify-center"
+            onClick={() => onAction('changeroom')}>
+            <ArrowLeftRight size={14} /> {res.rooms?.number ? 'Change Room' : 'Assign Room'}
+          </button>
           {res.status === 'confirmed' && (
             <button className="btn-primary text-sm flex items-center gap-2 flex-1 justify-center"
               onClick={() => onAction('checkin')}>

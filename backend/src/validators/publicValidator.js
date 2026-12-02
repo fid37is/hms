@@ -73,6 +73,9 @@ export const publicCreateReservationSchema = Joi.object({
   adults:          Joi.number().integer().min(1).max(10).default(1),
   children:        Joi.number().integer().min(0).max(10).default(0),
   special_requests: Joi.string().trim().max(500).optional().allow(''),
+  // Previously missing → silently stripped by the validator, so every online
+  // booking was saved as 'on_arrival'.
+  payment_method:  Joi.string().valid('on_arrival', 'bank_transfer', 'paystack').optional(),
 });
 
 // ─── Guest cancellation ───────────────────────────────────────────────────────
