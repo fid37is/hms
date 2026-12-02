@@ -6,7 +6,9 @@ import * as folioApi from '../../../lib/api/folioApi';
 import { printInvoice } from '../../../lib/api/folioApi';
 import { formatDate, formatCurrency } from '../../../utils/format';
 import LoadingSpinner from '../../../components/shared/LoadingSpinner';
-import { FileText } from 'lucide-react';
+import { FileText, Percent } from 'lucide-react';
+import { useAuthStore } from '../../../store/authStore';
+import { calcDiscount } from '../../../utils/pricing';
 import toast from 'react-hot-toast';
 
 const PAYMENT_METHODS = ['cash', 'card', 'bank_transfer', 'mobile_money'];
@@ -19,6 +21,13 @@ export default function CheckOutForm({ reservation: res, onSuccess, onExtend }) 
   const [payMethod,   setPayMethod]   = useState('cash');
   const [payNotes,    setPayNotes]    = useState('');
   const [showPay,     setShowPay]     = useState(false);
+
+  // Goodwill discount: a one-off reduction of what is still owed (e.g. the bill was a surprise)
+  const canDiscount = useAuthStore(st => st.hasPermission('billing:discount'));
+  const [showDisc,   setShowDisc]   = useState(false);
+  const [discType,   setDiscType]   = useState('fixed');
+  const [discValue,  setDiscValue]  = useState('');
+  const [discReason, setDiscReason] = useState('');
 
   const { data: folio, isLoading, refetch } = useQuery({
     queryKey: ['folio-res', res.id],
@@ -41,6 +50,19 @@ export default function CheckOutForm({ reservation: res, onSuccess, onExtend }) 
     onError: (e) => toast.error(e.response?.data?.message || 'Payment failed'),
   });
 
+  const goodwill = useMutation({
+    mutationFn: (d) => resApi.applyGoodwillDiscount(res.id, d),
+    onSuccess: (r) => {
+      toast.success(`Discount of ${formatCurrency(r?.data?.data?.amount || 0)} applied`);
+      setShowDisc(false); setDiscValue(''); setDiscReason('');
+      refetch();
+      qc.invalidateQueries(['folio-res', res.id]);
+      qc.invalidateQueries(['reservations']);
+      qc.invalidateQueries(['reservation', res.id]);
+    },
+    onError: (e) => toast.error(e.response?.data?.message || 'Failed to apply discount'),
+  });
+
   const checkOut = useMutation({
     mutationFn: () => resApi.checkOut(res.id),
     onSuccess: (r) => {
@@ -58,6 +80,9 @@ export default function CheckOutForm({ reservation: res, onSuccess, onExtend }) 
   const totalCharges  = folio?.total_charges  || 0;
   const totalPayments = folio?.total_payments  || 0;
   const balance       = folio?.balance         || 0;
+
+  const discKobo   = discType === 'fixed' ? Math.round((Number(discValue) || 0) * 100) : Number(discValue) || 0;
+  const discAmount = calcDiscount(balance, discType, discKobo);
 
   const confirmCheckOut = () => {
     if (balance > 0 && !window.confirm(
@@ -100,12 +125,61 @@ export default function CheckOutForm({ reservation: res, onSuccess, onExtend }) 
           <p className="text-sm font-semibold" style={{ color: 'var(--s-yellow-text)' }}>
             Outstanding balance of {formatCurrency(balance)}. Collect payment now, or check out and settle later — print an invoice to send to whoever is paying.
           </p>
-          {!showPay ? (
-            <button onClick={() => { setShowPay(true); setPayAmount(String(Math.round(balance / 100))); }}
-              className="btn-primary text-xs">
-              Collect Payment
-            </button>
-          ) : (
+          {!showPay && !showDisc && (
+            <div className="flex gap-2">
+              <button onClick={() => { setShowPay(true); setPayAmount(String(Math.round(balance / 100))); }}
+                className="btn-primary text-xs">
+                Collect Payment
+              </button>
+              {canDiscount && (
+                <button onClick={() => setShowDisc(true)} className="btn-secondary text-xs flex items-center gap-1.5">
+                  <Percent size={12} /> Give Discount
+                </button>
+              )}
+            </div>
+          )}
+          {showDisc && (
+            <div className="space-y-3">
+              <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                One-off goodwill discount off the {formatCurrency(balance)} still owed. It is added to the bill
+                on top of any discount already agreed.
+              </p>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="form-group">
+                  <label className="label">Type</label>
+                  <select className="input" value={discType} onChange={e => { setDiscType(e.target.value); setDiscValue(''); }}>
+                    <option value="fixed">Fixed amount (₦)</option>
+                    <option value="percent">Percentage (%)</option>
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label className="label">{discType === 'percent' ? 'Percent off' : 'Amount off (₦)'}</label>
+                  <input type="number" className="input" min="0" max={discType === 'percent' ? 100 : Math.floor(balance / 100)}
+                    value={discValue} onChange={e => setDiscValue(e.target.value)} />
+                </div>
+              </div>
+              <input type="text" className="input" placeholder="Reason (required) — e.g. goodwill, manager approval"
+                value={discReason} onChange={e => setDiscReason(e.target.value)} />
+              {discAmount > 0 && (
+                <div className="flex justify-between text-sm">
+                  <span style={{ color: 'var(--text-muted)' }}>Discount −{formatCurrency(discAmount)}</span>
+                  <span className="font-semibold" style={{ color: 'var(--text-base)' }}>
+                    New balance {formatCurrency(balance - discAmount)}
+                  </span>
+                </div>
+              )}
+              <div className="flex gap-2 justify-end">
+                <button
+                  onClick={() => goodwill.mutate({ discount_type: discType, discount_value: discKobo, reason: discReason.trim() })}
+                  disabled={goodwill.isPending || discAmount <= 0 || !discReason.trim()}
+                  className="btn-primary text-xs">
+                  {goodwill.isPending ? 'Applying…' : 'Apply Discount'}
+                </button>
+                <button onClick={() => setShowDisc(false)} className="btn-secondary text-xs">Cancel</button>
+              </div>
+            </div>
+          )}
+          {showPay && (
             <div className="space-y-3">
               <div className="grid grid-cols-2 gap-3">
                 <div className="form-group">

@@ -25,8 +25,14 @@ export default function ExtendStayForm({ reservation: res, onSuccess, onClose })
     ? Math.ceil((new Date(newCheckOut) - new Date(currentCheckOut)) / 86400000)
     : 0;
   const grossExtra    = extraNights * res.rate_per_night;
-  // A percentage discount on the booking also applies to the extra nights
-  const extraDiscount = res.discount_type === 'percent' ? calcDiscount(grossExtra, 'percent', res.discount_value) : 0;
+  // A percentage discount and a per-night fixed discount also apply to the extra nights.
+  // A fixed discount off the whole bill was agreed for the original stay only.
+  const perNightFixed = res.discount_type === 'fixed' && res.discount_scope === 'per_night';
+  const extraDiscount = res.discount_type === 'percent'
+    ? calcDiscount(grossExtra, 'percent', res.discount_value)
+    : perNightFixed
+      ? Math.min(grossExtra, Math.min(res.rate_per_night, res.discount_value || 0) * extraNights)
+      : 0;
   const extraAmount   = grossExtra - extraDiscount;   // kobo
 
   const extend = useMutation({
@@ -94,7 +100,9 @@ export default function ExtendStayForm({ reservation: res, onSuccess, onClose })
           </div>
           {extraDiscount > 0 && (
             <div className="flex justify-between text-sm">
-              <span style={{ color: 'var(--text-muted)' }}>Discount ({res.discount_value}%)</span>
+              <span style={{ color: 'var(--text-muted)' }}>
+                Discount ({perNightFixed ? `${formatCurrency(res.discount_value)}/night` : `${res.discount_value}%`})
+              </span>
               <span className="font-medium" style={{ color: 'var(--brand)' }}>− {formatCurrency(extraDiscount)}</span>
             </div>
           )}

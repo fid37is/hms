@@ -7,7 +7,7 @@ import DiscountFields from './DiscountFields';
 import BackdateNotice, { BackdateBanner } from './BackdateNotice';
 import { classifyStay, localToday } from '../../../utils/backdate';
 import { formatCurrency } from '../../../utils/format';
-import { effectiveRate, discountFromForm, discountPayload, NO_DISCOUNT } from '../../../utils/pricing';
+import { effectiveRate, discountFromForm, discountPayload, discountNote, NO_DISCOUNT } from '../../../utils/pricing';
 import { Info, X } from 'lucide-react';
 import toast from 'react-hot-toast';
 
@@ -141,7 +141,7 @@ export default function ReservationForm({ onSuccess, onClose, groupWith = null, 
   // An open stay (no check-out date) has no total: its discount is per night
   const openStay       = !!form.check_in_date && !form.check_out_date;
   // A rate plan's price already is the discount: no extra discount on top of it
-  const discountAmount = ratePlan ? 0 : discountFromForm(openStay ? rate : gross, discount);
+  const discountAmount = ratePlan ? 0 : discountFromForm(openStay ? rate : gross, discount, nights);
   const net            = gross - (openStay ? 0 : discountAmount);
   const maxOcc         = room?.room_types?.max_occupancy;
   const standardRate   = room?.room_types?.base_rate || 0;
@@ -267,7 +267,7 @@ export default function ReservationForm({ onSuccess, onClose, groupWith = null, 
 
       {/* Discount: locked to the rate plan's saving when a plan is chosen, otherwise needs billing:discount */}
       {!noCharge && room && (gross > 0 || (openStay && rate > 0)) && (
-        <DiscountFields gross={openStay ? rate : gross} perNight={openStay} value={discount} onChange={setDiscount}
+        <DiscountFields gross={openStay ? rate : gross} perNight={openStay} nights={nights} value={discount} onChange={setDiscount}
           ratePlan={ratePlan} standardRate={standardRate} planRate={rate} />
       )}
 
@@ -293,7 +293,7 @@ export default function ReservationForm({ onSuccess, onClose, groupWith = null, 
               </p>
               <p className="text-xs mt-0.5" style={{ color: 'var(--text-sub)' }}>
                 {nights} night{nights !== 1 ? 's' : ''} × {formatCurrency(rate)}
-                {discountAmount > 0 && <> · discount −{formatCurrency(discountAmount)}</>}
+                {discountAmount > 0 && <> · discount −{formatCurrency(discountAmount)}{discountNote(discount, nights)}</>}
               </p>
             </div>
             <p className="text-lg font-bold" style={{ color: 'var(--brand)' }}>{formatCurrency(net)}</p>

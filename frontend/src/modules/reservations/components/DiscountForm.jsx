@@ -3,7 +3,7 @@ import { useMutation } from '@tanstack/react-query';
 import * as resApi from '../../../lib/api/reservationApi';
 import DiscountFields from './DiscountFields';
 import { formatCurrency, formatDate } from '../../../utils/format';
-import { discountFromForm, discountPayload, discountFormFromReservation } from '../../../utils/pricing';
+import { discountFromForm, discountPayload, discountFormFromReservation, discountNote } from '../../../utils/pricing';
 import toast from 'react-hot-toast';
 
 // Add, change or remove a discount on an existing reservation — before arrival,
@@ -18,7 +18,7 @@ export default function DiscountForm({ reservation: res, onSuccess, onClose }) {
 
   const [discount, setDiscount] = useState(() => discountFormFromReservation(res));
 
-  const amount        = discountFromForm(gross, discount);
+  const amount        = discountFromForm(gross, discount, nights);
   const missingReason = amount > 0 && !discount.reason.trim();
   const hadDiscount   = (res.discount_amount || 0) > 0;
   const unchanged     =
@@ -29,7 +29,7 @@ export default function DiscountForm({ reservation: res, onSuccess, onClose }) {
       const p = discountPayload(discount);
       return resApi.applyDiscount(res.id,
         p.discount_type
-          ? { discount_type: p.discount_type, discount_value: p.discount_value, reason: p.discount_reason }
+          ? { discount_type: p.discount_type, discount_value: p.discount_value, discount_scope: p.discount_scope, reason: p.discount_reason }
           : { discount_type: 'none' });
     },
     onSuccess: (r) => { toast.success(r.data.message || 'Discount updated'); onSuccess(); },
@@ -71,7 +71,7 @@ export default function DiscountForm({ reservation: res, onSuccess, onClose }) {
             : `${formatDate(res.check_in_date)} → ${formatDate(res.check_out_date)} (${nights} night${nights !== 1 ? 's' : ''})`],
           ['Rate',    `${formatCurrency(res.rate_per_night)}/night${res.rate_plan_name ? ` · ${res.rate_plan_name}` : ''}`],
           ...(isOpen ? [] : [['Subtotal', formatCurrency(gross)]]),
-          ...(hadDiscount ? [['Current discount', `− ${formatCurrency(res.discount_amount)}${isOpen ? ' per night' : ''}`]] : []),
+          ...(hadDiscount ? [['Current discount', `− ${formatCurrency(res.discount_amount)}${isOpen ? ' per night' : discountNote(discountFormFromReservation(res), nights)}`]] : []),
         ].map(([label, value]) => (
           <div key={label} className="flex justify-between text-sm gap-4">
             <span style={{ color: 'var(--text-muted)' }}>{label}</span>
@@ -80,7 +80,7 @@ export default function DiscountForm({ reservation: res, onSuccess, onClose }) {
         ))}
       </div>
 
-      <DiscountFields gross={gross} perNight={isOpen} value={discount} onChange={setDiscount} />
+      <DiscountFields gross={gross} perNight={isOpen} nights={nights} value={discount} onChange={setDiscount} />
 
       {inHouse && (
         <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
@@ -94,7 +94,7 @@ export default function DiscountForm({ reservation: res, onSuccess, onClose }) {
         <button type="button" onClick={onClose} className="btn-secondary">Cancel</button>
         {hadDiscount && (
           <button type="button" className="btn-ghost" disabled={save.isPending}
-            onClick={() => { setDiscount({ type: '', value: '', reason: '' }); }}>
+            onClick={() => { setDiscount({ type: '', value: '', reason: '', scope: 'per_night' }); }}>
             Remove discount
           </button>
         )}

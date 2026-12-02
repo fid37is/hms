@@ -12,6 +12,7 @@ export const getTodayArrivals   = ()     => api.get('/reservations/arrivals/toda
 export const getTodayDepartures = ()     => api.get('/reservations/departures/today');
 export const markPaymentReceived = (id, d) => api.patch(`/reservations/${id}/mark-paid`, d);
 export const applyDiscount    = (id, d)  => api.patch(`/reservations/${id}/discount`, d);
+export const applyGoodwillDiscount = (id, d) => api.patch(`/reservations/${id}/goodwill-discount`, d);
 export const createBackdated   = (d)      => api.post('/reservations/backdate', d);
 export const createOwnerUse    = (d)      => api.post('/reservations/owner-use', d);
 export const getGroup          = (id)     => api.get(`/reservations/${id}/group`);

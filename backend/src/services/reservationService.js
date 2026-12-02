@@ -1,11 +1,11 @@
-  // src/services/reservationService.js
+// src/services/reservationService.js
 
   import { supabase }             from '../config/supabase.js';
   import { auditCreate, auditUpdate } from './auditService.js';
   import { AppError }             from '../middleware/errorHandler.js';
   import { RESERVATION_STATUS, ROOM_STATUS } from '../config/constants.js';
   import { randomUUID }           from 'crypto';
-  import { calcDiscount, discountLabel, priceStay, resolveRatePlan } from './pricingService.js';
+  import { calcDiscount, discountLabel, priceStay, stayDiscount, resolveRatePlan } from './pricingService.js';
   import { recalcFolioTotals as recalcAndSyncFolio } from './folioService.js';
 
   const getNightCount = (checkIn, checkOut) =>
@@ -54,7 +54,7 @@
       .select(`id, reservation_no, check_in_date, check_out_date, actual_check_in, actual_check_out,
         status, booking_source, open_stay, group_id, pay_separately, rate_per_night, total_amount, deposit_amount, deposit_paid,
         payment_status, payment_method, payment_ref, amount_paid, room_type_id,
-        rate_plan_id, rate_plan_name, discount_type, discount_value, discount_amount, discount_reason,
+        rate_plan_id, rate_plan_name, discount_type, discount_value, discount_amount, discount_reason, discount_scope,
         adults, children, special_requests, created_at,
         guests!guest_id ( id, full_name, email, phone, category ),
         rooms!room_id ( id, number, floor, room_types ( id, name ) )`,
@@ -88,7 +88,7 @@
       .select(`id, reservation_no, check_in_date, check_out_date, actual_check_in, actual_check_out,
         status, booking_source, open_stay, group_id, pay_separately, rate_per_night, total_amount, deposit_amount, deposit_paid,
         payment_status, payment_method, payment_ref, amount_paid, room_type_id,
-        rate_plan_id, rate_plan_name, discount_type, discount_value, discount_amount, discount_reason,
+        rate_plan_id, rate_plan_name, discount_type, discount_value, discount_amount, discount_reason, discount_scope,
         adults, children, special_requests, notes, cancel_reason, cancelled_at, created_at, updated_at,
         guests!guest_id ( id, full_name, email, phone, nationality, id_type, id_number, category, loyalty_points ),
         rooms!room_id ( id, number, floor, room_types ( id, name, base_rate, amenities ) )`)
@@ -173,12 +173,16 @@
     // Optional discount (permission is enforced in the controller)
     const discountType  = payload.discount_type  || null;
     const discountValue = discountType ? Number(payload.discount_value) || 0 : null;
+    // per_night: comes off every night.  total: one amount off the whole bill.
+    // Open stays are always per night; an API call that sends no scope keeps the old 'total' behaviour.
+    const discountScope = !check_out_date ? 'per_night' : (payload.discount_scope === 'per_night' ? 'per_night' : 'total');
     // Open stay: there is no stay total, so the discount is per night (each night is still charged at
     // the full rate on the folio, with the discount shown as its own line beside it).
     const { gross, discount_amount, net } = !check_out_date
       ? { gross: 0, discount_amount: calcDiscount(rate_per_night, discountType, discountValue), net: 0 }
       : priceStay({
           rate: rate_per_night, nights, discount_type: discountType, discount_value: discountValue,
+          discount_scope: discountScope,
         });
     if (discount_amount > 0 && !String(payload.discount_reason || '').trim())
       throw new AppError('A reason is required when applying a discount.', 422);
@@ -205,6 +209,7 @@
         discount_value:  discount_amount > 0 ? discountValue : null,
         discount_amount,
         discount_reason: discount_amount > 0 ? String(payload.discount_reason).trim() : null,
+        discount_scope:  discount_amount > 0 ? discountScope : null,
         discount_by:     discount_amount > 0 ? (createdBy || null) : null,
         total_amount:    net,
         deposit_amount:  deposit_amount || 0,
@@ -265,6 +270,7 @@
             rate, nights,
             discount_type:  reservation.discount_type,
             discount_value: reservation.discount_value,
+            discount_scope: reservation.discount_scope,
           });
           payload.total_amount     = net;
           payload.discount_amount  = discount_amount;
@@ -300,7 +306,9 @@
       rate: reservation.rate_per_night, nights,
       discount_type:  reservation.discount_type,
       discount_value: reservation.discount_value,
+      discount_scope: reservation.discount_scope,
     });
+    const perNightOff = (reservation.discount_scope === 'per_night' && nights > 0) ? Math.round(discountAmt / nights) : 0;
     const depositCredit = reservation.deposit_paid ? (reservation.deposit_amount || 0) : 0;
 
     // Deposit already counts toward the bill, so 'full' = net total minus deposit
@@ -348,7 +356,7 @@
       department:  'room',
       description: `Room ${reservation.rooms.number} — ${nights} night${nights > 1 ? 's' : ''} @ ${reservation.rate_per_night}`
         + (reservation.rate_plan_name ? ` [${reservation.rate_plan_name}]` : '')
-        + (discountAmt > 0 ? ` less discount ${discountAmt}${reservation.discount_reason ? ` (${reservation.discount_reason})` : ''}` : ''),
+        + (discountAmt > 0 ? ` less discount ${discountAmt}${perNightOff > 0 ? ` (${perNightOff}/night)` : ''}${reservation.discount_reason ? ` (${reservation.discount_reason})` : ''}` : ''),
       quantity:    nights,
       unit_price:  reservation.rate_per_night,
       amount:      totalDue,
@@ -415,9 +423,14 @@
 
     const extraNights  = getNightCount(oldCheckOut, new_check_out_date);
     const grossExtra   = extraNights * reservation.rate_per_night;
-    // A percentage discount carries over to the extra nights; a fixed one doesn't
+    // A percentage discount and a per-night fixed discount carry over to the extra nights.
+    // A fixed discount off the whole bill was agreed for the original stay only, so it doesn't.
     const extraDiscount = reservation.discount_type === 'percent'
-      ? calcDiscount(grossExtra, 'percent', reservation.discount_value) : 0;
+      ? calcDiscount(grossExtra, 'percent', reservation.discount_value)
+      : (reservation.discount_type === 'fixed' && reservation.discount_scope === 'per_night')
+        ? stayDiscount({ gross: grossExtra, nights: extraNights, type: 'fixed',
+            value: Math.min(reservation.rate_per_night, reservation.discount_value || 0), scope: 'per_night' })
+        : 0;
     const extraAmount  = grossExtra - extraDiscount;
     const newTotal     = reservation.total_amount + extraAmount;
 
@@ -601,6 +614,7 @@
       const newRate = newRoom.room_types.base_rate;
       update.rate_per_night = newRate;
       let gross = 0;
+      let stayNights = 0;
       if (!reservation.check_out_date) {
         // open stay: nights are charged daily at the new rate, there is no fixed total
       } else if (isInHouse) {
@@ -608,13 +622,16 @@
         const usedNights      = Math.max(0, getNightCount(reservation.check_in_date, fromDate));
         const remainingNights = getNightCount(fromDate, reservation.check_out_date);
         gross = reservation.rate_per_night * usedNights + newRate * remainingNights;
+        stayNights = usedNights + remainingNights;
       } else {
-        gross = newRate * getNightCount(reservation.check_in_date, reservation.check_out_date);
+        stayNights = getNightCount(reservation.check_in_date, reservation.check_out_date);
+        gross = newRate * stayNights;
       }
-      // keep any discount (percent re-derived, fixed capped)
-      const d = priceStay({ rate: 1, nights: gross, discount_type: reservation.discount_type, discount_value: reservation.discount_value });
-      update.total_amount    = d.net;
-      update.discount_amount = d.discount_amount;
+      // keep any discount (percent re-derived, fixed capped; per-night fixed stays per night)
+      const dAmt = stayDiscount({ gross, nights: stayNights, type: reservation.discount_type,
+        value: reservation.discount_value, scope: reservation.discount_scope });
+      update.total_amount    = gross - dAmt;
+      update.discount_amount = dAmt;
       update.rate_plan_id    = null;
       update.rate_plan_name  = null;
     }
@@ -703,6 +720,7 @@
       const { net, discount_amount } = priceStay({
         rate: created.rate_per_night, nights,
         discount_type: created.discount_type, discount_value: created.discount_value,
+        discount_scope: created.discount_scope,
       });
       const paid   = Math.min(paid_amount, net);
       const inAt   = stamp(check_in_date, '12');
@@ -770,7 +788,7 @@
   // Works on confirmed reservations (just updates the booking) and on checked-in
   // stays (also reduces the room charge on the open folio so the guest pays less).
   //   discount_type 'none' removes any discount.
-  export const applyDiscount = async (orgId, id, { discount_type, discount_value, reason }, appliedBy = null) => {
+  export const applyDiscount = async (orgId, id, { discount_type, discount_value, discount_scope, reason }, appliedBy = null) => {
     const reservation = await getReservationById(orgId, id);
 
     if (![RESERVATION_STATUS.CONFIRMED, RESERVATION_STATUS.CHECKED_IN].includes(reservation.status))
@@ -804,6 +822,7 @@
           discount_type:   perNight > 0 ? oType  : null,
           discount_value:  perNight > 0 ? oValue : null,
           discount_amount: perNight,                       // per night for open stays
+          discount_scope:  perNight > 0 ? 'per_night' : null,
           discount_reason: perNight > 0 ? String(reason).trim() : null,
           discount_by:     perNight > 0 ? appliedBy : null,
         })
@@ -820,11 +839,12 @@
     const nights    = getNightCount(reservation.check_in_date, reservation.check_out_date);
     const type      = discount_type === 'none' ? null : discount_type;
     const value     = type ? Number(discount_value) || 0 : null;
+    const scope     = discount_scope === 'per_night' ? 'per_night' : 'total';
 
     if (type === 'percent' && value > 100) throw new AppError('Percentage discount cannot exceed 100%.', 422);
 
     const { gross, discount_amount: newDiscount, net } = priceStay({
-      rate: reservation.rate_per_night, nights, discount_type: type, discount_value: value,
+      rate: reservation.rate_per_night, nights, discount_type: type, discount_value: value, discount_scope: scope,
     });
     if (newDiscount > 0 && !String(reason || '').trim())
       throw new AppError('A reason is required when applying a discount.', 422);
@@ -836,6 +856,7 @@
       discount_type:   newDiscount > 0 ? type  : null,
       discount_value:  newDiscount > 0 ? value : null,
       discount_amount: newDiscount,
+      discount_scope:  newDiscount > 0 ? scope : null,
       discount_reason: newDiscount > 0 ? String(reason).trim() : null,
       discount_by:     newDiscount > 0 ? appliedBy : null,
       total_amount:    net,
@@ -883,6 +904,48 @@
       { discount_type: type, discount_value: value, discount_amount: newDiscount, total_amount: net, gross, reason: reason || null });
 
     return data;
+  };
+
+  // ── Goodwill discount at check-out ───────────────────────────────────────────
+  // A one-off discount off what the guest still owes, e.g. the bill came as a surprise and the hotel
+  // wants to keep their goodwill. It is posted to the open folio as its own negative line, so it sits
+  // beside any agreed discount (per night or off the total) instead of replacing it, and works for
+  // open stays too. percent → % of the balance due; fixed → kobo off the balance due.
+  export const applyGoodwillDiscount = async (orgId, id, { discount_type, discount_value, reason }, appliedBy = null) => {
+    const reservation = await getReservationById(orgId, id);
+    if (reservation.status !== RESERVATION_STATUS.CHECKED_IN)
+      throw new AppError('A goodwill discount can only be given to an in-house guest, before check-out.', 409);
+    if (!['percent', 'fixed'].includes(discount_type))
+      throw new AppError('Choose a percentage or a fixed amount.', 422);
+    if (!String(reason || '').trim())
+      throw new AppError('A reason is required when applying a discount.', 422);
+    const value = Number(discount_value) || 0;
+    if (discount_type === 'percent' && value > 100) throw new AppError('Percentage discount cannot exceed 100%.', 422);
+
+    const { data: folio } = await supabase
+      .from('folios').select('id, status, balance')
+      .eq('org_id', orgId).eq('reservation_id', id).eq('status', 'open').maybeSingle();
+    if (!folio) throw new AppError('No open folio found for this stay.', 409);
+
+    const balance = folio.balance || 0;
+    if (balance <= 0) throw new AppError('There is nothing outstanding to discount.', 409);
+
+    const amount = calcDiscount(balance, discount_type, value);
+    if (amount <= 0) throw new AppError('Enter a discount greater than zero.', 422);
+
+    const { error } = await supabase.from('folio_items').insert({
+      org_id: orgId, folio_id: folio.id, department: 'room',
+      description: `Goodwill discount (${discountLabel(discount_type, value, reason)})`,
+      quantity: 1, unit_price: -amount, amount: -amount, tax_amount: 0, is_voided: false,
+      posted_by: appliedBy, posted_at: new Date().toISOString(),
+    });
+    if (error) throw new AppError('Failed to apply the discount.', 500);
+    await recalcFolioTotals(orgId, folio.id);
+
+    auditUpdate(orgId, appliedBy, 'reservations', id, { folio_balance: balance },
+      { goodwill_discount: amount, discount_type, discount_value: value, reason: String(reason).trim(), folio_balance: balance - amount });
+
+    return { amount, balance_before: balance, balance_after: balance - amount };
   };
 
   export const getTodayArrivals = async (orgId) => {

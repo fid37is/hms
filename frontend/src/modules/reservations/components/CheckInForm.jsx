@@ -6,7 +6,7 @@ import * as roomApi from '../../../lib/api/roomApi';
 import { formatDate, formatCurrency } from '../../../utils/format';
 import DiscountFields from './DiscountFields';
 import { useAuthStore } from '../../../store/authStore';
-import { discountFromForm, discountPayload, discountFormFromReservation } from '../../../utils/pricing';
+import { discountFromForm, discountPayload, discountFormFromReservation, discountNote } from '../../../utils/pricing';
 import toast from 'react-hot-toast';
 
 const PAYMENT_METHODS = ['cash', 'card', 'bank_transfer', 'mobile_money'];
@@ -44,7 +44,7 @@ export default function CheckInForm({ reservation: res, onSuccess, onClose }) {
   const nights   = isOpen ? 0 : Math.max(1, Math.ceil((new Date(checkOutDate) - new Date(effectiveCheckIn)) / 86400000));
   const grossDue       = res.rate_per_night * nights;
   // An open stay has no total, so its discount is per night (rate_per_night is the base)
-  const discountAmount = discountFromForm(isOpen ? res.rate_per_night : grossDue, discount);
+  const discountAmount = discountFromForm(isOpen ? res.rate_per_night : grossDue, discount, nights);
   const totalDue       = isOpen ? 0 : grossDue - discountAmount;          // net payable for the room
   const deposit    = res.deposit_paid ? (res.deposit_amount || 0) : 0;
   // User types in Naira — convert to kobo (* 100) for comparison against DB values
@@ -111,7 +111,7 @@ export default function CheckInForm({ reservation: res, onSuccess, onClose }) {
       const p = discountPayload(discount);
       await applyDiscount.mutateAsync(
         p.discount_type
-          ? { discount_type: p.discount_type, discount_value: p.discount_value, reason: p.discount_reason }
+          ? { discount_type: p.discount_type, discount_value: p.discount_value, discount_scope: p.discount_scope, reason: p.discount_reason }
           : { discount_type: 'none' }
       );
     }
@@ -169,7 +169,7 @@ export default function CheckInForm({ reservation: res, onSuccess, onClose }) {
           ...(discountAmount > 0
             ? (isOpen
                 ? [['Discount', `− ${formatCurrency(discountAmount)} per night`]]
-                : [['Subtotal', formatCurrency(grossDue)], ['Discount', `− ${formatCurrency(discountAmount)}`]])
+                : [['Subtotal', formatCurrency(grossDue)], ['Discount', `− ${formatCurrency(discountAmount)}${discountNote(discount, nights)}`]])
             : []),
           ['Total',       isOpen ? 'Charged nightly' : formatCurrency(totalDue)],
           ...(deposit > 0 ? [['Deposit Paid', formatCurrency(deposit)]] : []),
@@ -233,7 +233,7 @@ export default function CheckInForm({ reservation: res, onSuccess, onClose }) {
       )}
       {!(res.rate_plan_id && !res.discount_type) && (canDiscount || discountAmount > 0) && (
         <div className="space-y-2">
-          <DiscountFields gross={isOpen ? res.rate_per_night : grossDue} perNight={isOpen}
+          <DiscountFields gross={isOpen ? res.rate_per_night : grossDue} perNight={isOpen} nights={nights}
             value={discount} onChange={setDiscount} locked={!canDiscount} />
         </div>
       )}

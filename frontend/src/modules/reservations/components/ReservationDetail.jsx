@@ -124,6 +124,12 @@ export default function ReservationDetail({ reservation: r, onAction }) {
               <InfoRow
                 label={`Discount${res.discount_type === 'percent' ? ` (${res.discount_value}%)` : ''}`}
                 value={`− ${formatCurrency(res.discount_amount)}`} />
+              {res.discount_type === 'fixed' && (
+                <InfoRow label="Discount type"
+                  value={res.discount_scope === 'per_night'
+                    ? `${formatCurrency(res.discount_value)} off each night`
+                    : 'Off the total bill'} />
+              )}
               <InfoRow label="Reason" value={res.discount_reason} />
             </>
           )}

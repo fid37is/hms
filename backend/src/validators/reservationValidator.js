@@ -20,6 +20,7 @@ export const createReservationSchema = Joi.object({
   rate_plan_id:     Joi.string().uuid().optional().allow(null),
   discount_type:    Joi.string().valid('percent', 'fixed').optional().allow(null, ''),
   discount_value:   Joi.number().min(0).optional().allow(null, ''),
+  discount_scope:   Joi.string().valid('per_night', 'total').optional().allow(null, ''),
   discount_reason:  Joi.string().trim().max(300).optional().allow('', null),
   // 'online' is excluded: staff-created reservations can't claim the website channel.
   // The public booking flow sets it itself and does not go through this schema.
@@ -66,7 +67,15 @@ export const assignRoomSchema = Joi.object({
 export const applyDiscountSchema = Joi.object({
   discount_type:  Joi.string().valid('none', 'percent', 'fixed').required(),
   discount_value: Joi.number().min(0).when('discount_type', { is: 'none', then: Joi.optional(), otherwise: Joi.required() }),
+  discount_scope: Joi.string().valid('per_night', 'total').optional().allow(null, ''),
   reason:         Joi.string().trim().max(300).optional().allow('', null),
+});
+
+// One-off goodwill discount off the balance due, given to an in-house guest (usually at check-out)
+export const goodwillDiscountSchema = Joi.object({
+  discount_type:  Joi.string().valid('percent', 'fixed').required(),
+  discount_value: Joi.number().min(0).required(),
+  reason:         Joi.string().trim().min(1).max(300).required(),
 });
 
 // Back-dated entry (migrating an existing hotel): a stay whose check-in is in the past.

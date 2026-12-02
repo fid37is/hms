@@ -14,6 +14,7 @@ import {
   cancelReservationSchema,
   assignRoomSchema,
   applyDiscountSchema,
+  goodwillDiscountSchema,
 } from '../validators/reservationValidator.js';
 import {
   getAllReservations,
@@ -29,6 +30,7 @@ import {
   cancelReservation,
   assignRoom,
   applyDiscount,
+  applyGoodwillDiscount,
   getTodayArrivals,
   getTodayDepartures,
   extendStay,
@@ -122,6 +124,14 @@ router.patch('/:id/discount',
   requirePermission(PERMISSIONS.BILLING.DISCOUNT),
   validate(applyDiscountSchema),
   applyDiscount
+);
+
+// PATCH /api/v1/reservations/:id/goodwill-discount
+// One-off discount off the balance due for an in-house guest (e.g. at check-out). Needs billing:discount.
+router.patch('/:id/goodwill-discount',
+  requirePermission(PERMISSIONS.BILLING.DISCOUNT),
+  validate(goodwillDiscountSchema),
+  applyGoodwillDiscount
 );
 
 // PATCH /api/v1/reservations/:id/check-in

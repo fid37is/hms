@@ -10,7 +10,9 @@
 import { supabase } from '../config/supabase.js';
 import { AppError } from '../middleware/errorHandler.js';
 
-export const DISCOUNT_TYPES = ['percent', 'fixed'];
+export const DISCOUNT_TYPES  = ['percent', 'fixed'];
+// per_night: comes off every night.  total: one discount off the whole bill.
+export const DISCOUNT_SCOPES = ['per_night', 'total'];
 
 /**
  * Discount in kobo for a gross amount.
@@ -37,9 +39,30 @@ export const calcDiscount = (gross, type, value) => {
 export const discountLabel = (type, value, reason) =>
   `${type === 'percent' ? `${value}%` : 'fixed'}${reason ? `: ${String(reason).trim()}` : ''}`;
 
-export const priceStay = ({ rate, nights, discount_type = null, discount_value = null }) => {
-  const gross  = (Number(rate) || 0) * Math.max(0, Number(nights) || 0);
-  const amount = calcDiscount(gross, discount_type, discount_value);
+/**
+ * Discount for a whole stay, honouring its scope.
+ *   per_night + fixed → value is kobo off EACH night (never more than the stay total)
+ *   anything else      → value is applied once to the gross (percent is the same either way)
+ * Legacy rows with no scope behave as 'total'.
+ */
+export const stayDiscount = ({ gross, nights, type, value, scope = null }) => {
+  if (scope === 'per_night' && type === 'fixed') {
+    const g = Number(gross) || 0;
+    const v = Math.round(Number(value) || 0);
+    const n = Math.max(0, Number(nights) || 0);
+    if (g <= 0 || v <= 0 || n <= 0) return 0;
+    return Math.min(g, v * n);
+  }
+  return calcDiscount(gross, type, value);
+};
+
+export const priceStay = ({ rate, nights, discount_type = null, discount_value = null, discount_scope = null }) => {
+  const n      = Math.max(0, Number(nights) || 0);
+  const gross  = (Number(rate) || 0) * n;
+  // A per-night discount can't take more than the rate off any single night
+  const value  = (discount_scope === 'per_night' && discount_type === 'fixed')
+    ? Math.min(Number(rate) || 0, Number(discount_value) || 0) : discount_value;
+  const amount = stayDiscount({ gross, nights: n, type: discount_type, value, scope: discount_scope });
   return { gross, discount_amount: amount, net: gross - amount };
 };
 

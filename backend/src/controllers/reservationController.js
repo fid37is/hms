@@ -142,11 +142,21 @@ export const checkOut = async (req, res, next) => {
 
 export const applyDiscount = async (req, res, next) => {
   try {
-    const { discount_type, discount_value, reason } = req.body;
+    const { discount_type, discount_value, discount_scope, reason } = req.body;
     const data = await reservationService.applyDiscount(
-      req.orgId, req.params.id, { discount_type, discount_value, reason }, req.user.sub
+      req.orgId, req.params.id, { discount_type, discount_value, discount_scope, reason }, req.user.sub
     );
     return sendSuccess(res, data, discount_type === 'none' ? 'Discount removed.' : 'Discount applied.');
+  } catch (err) { next(err); }
+};
+
+export const applyGoodwillDiscount = async (req, res, next) => {
+  try {
+    const { discount_type, discount_value, reason } = req.body;
+    const data = await reservationService.applyGoodwillDiscount(
+      req.orgId, req.params.id, { discount_type, discount_value, reason }, req.user.sub
+    );
+    return sendSuccess(res, data, 'Goodwill discount applied.');
   } catch (err) { next(err); }
 };
 
