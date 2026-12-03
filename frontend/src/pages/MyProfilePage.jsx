@@ -10,6 +10,7 @@ import toast from 'react-hot-toast';
 import * as authApi from '../lib/api/authApi';
 import { useAuthStore } from '../store/authStore';
 import ChangePasswordModal from '../components/shared/ChangePasswordModal';
+import HotelDetailsCard from '../components/shared/HotelDetailsCard';
 
 export default function MyProfilePage() {
   const qc                      = useQueryClient();
@@ -159,6 +160,9 @@ export default function MyProfilePage() {
             </div>
           )}
         </div>
+
+        {/* The hotel this account belongs to */}
+        <HotelDetailsCard title="My Hotel" />
 
         {/* Security */}
         <div className="rounded-2xl overflow-hidden"

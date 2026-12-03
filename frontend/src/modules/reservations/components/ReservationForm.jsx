@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import * as resApi  from '../../../lib/api/reservationApi';
 import GuestSearch  from './GuestSearch';
 import RoomPicker   from './RoomPicker';
@@ -9,6 +9,7 @@ import { classifyStay, localToday } from '../../../utils/backdate';
 import { formatCurrency } from '../../../utils/format';
 import { effectiveRate, discountFromForm, discountPayload, discountNote, NO_DISCOUNT } from '../../../utils/pricing';
 import { Info, X } from 'lucide-react';
+import { groupTitle } from '../../../utils/group';
 import toast from 'react-hot-toast';
 
 // 'online' is deliberately absent: it is stamped by the public website booking flow only.
@@ -67,14 +68,16 @@ function Switch({ id, checked, onChange }) {
   );
 }
 
-// groupWith: an existing reservation of the same guest — this room is added to its booking group
-// (rooms in a group share one bill unless a room is set to pay separately).
-export default function ReservationForm({ onSuccess, onClose, groupWith = null, initialRoomId = null }) {
+// groupWith: an existing reservation this stay is added to (its booking group).
+//   otherGuest = false  another room for the same guest: one account, one bill.
+//   otherGuest = true   a different guest on the system under their own name: either the person in charge
+//                       pays for them (hosting) or they pay their own bill (introduced).
+export default function ReservationForm({ onSuccess, onClose, groupWith = null, otherGuest = false, initialRoomId = null }) {
   const [form, setForm] = useState(() => {
     const today = localToday();
     const src   = groupWith?.check_in_date ? String(groupWith.check_in_date).slice(0, 10) : '';
     return {
-      guest_id: groupWith?.guests?.id || '',
+      guest_id: otherGuest ? '' : (groupWith?.guests?.id || ''),
       check_in_date:  groupWith ? (src > today ? src : today) : today,
       check_out_date: groupWith
         ? (groupWith.check_out_date ? String(groupWith.check_out_date).slice(0, 10) : '')
@@ -82,7 +85,11 @@ export default function ReservationForm({ onSuccess, onClose, groupWith = null, 
       adults: '1', children: '0', booking_source: 'walk_in', special_requests: '',
     };
   });
-  const [selectedGuest, setSelectedGuest] = useState(groupWith?.guests || null);
+  const [selectedGuest, setSelectedGuest] = useState(otherGuest ? null : (groupWith?.guests || null));
+  // other guest added to a booking: who pays for them
+  const [chargeTo, setChargeTo] = useState('host');          // 'host' = on the host's account · 'own' = pays their own bill
+  // a plain new reservation for a guest who is already staying: put it on the same bill?
+  const [sameBill, setSameBill] = useState(true);
   const [typeId,   setTypeId]   = useState('');
   const [room,     setRoom]     = useState(null);   // selected room object
   const [ratePlan, setRatePlan] = useState(null);   // null = standard rate
@@ -91,6 +98,18 @@ export default function ReservationForm({ onSuccess, onClose, groupWith = null, 
   const [ownerNote, setOwnerNote] = useState('');                    // note for a no-charge (owner) stay
   const [noCharge,  setNoCharge]  = useState(false);                // no-charge stay: room in use, nothing billed
   const qc = useQueryClient();
+
+  // The guest already has a booked / in-house stay that overlaps these dates → offer one shared bill
+  const { data: guestStays } = useQuery({
+    queryKey: ['guest-active-stays', form.guest_id],
+    queryFn:  () => resApi.getReservations({ guest_id: form.guest_id }).then(r => r.data.data?.data || r.data.data || []),
+    enabled:  !groupWith && !!form.guest_id,
+  });
+  const overlapping = (Array.isArray(guestStays) ? guestStays : []).filter(s =>
+    ['confirmed', 'checked_in'].includes(s.status)
+    && String(s.check_in_date).slice(0, 10) <= (form.check_out_date || '9999-12-31')
+    && (!s.check_out_date || String(s.check_out_date).slice(0, 10) > form.check_in_date));
+  const sameBillWith = overlapping[0] || null;
 
   const create = useMutation({
     mutationFn: ({ backdated, ...d }) => backdated ? resApi.createBackdated(d) : resApi.createReservation(d),
@@ -177,6 +196,9 @@ export default function ReservationForm({ onSuccess, onClose, groupWith = null, 
         rate_per_night:   rate,
         ...(ratePlan ? { rate_plan_id: ratePlan.id } : {}),
         ...(groupWith ? { group_with: groupWith.id } : {}),
+        ...(groupWith && otherGuest && selectedGuest?.id !== groupWith.guests?.id
+          ? { group_kind: chargeTo === 'own' ? 'introducer' : 'host', pay_separately: chargeTo === 'own' } : {}),
+        ...(!groupWith && sameBillWith && sameBill ? { group_with: sameBillWith.id } : {}),
         ...(ratePlan ? {} : discountPayload(discount)),
       });
     }} className="flex flex-col gap-5">
@@ -184,7 +206,7 @@ export default function ReservationForm({ onSuccess, onClose, groupWith = null, 
       {/* Guest */}
       <div className="form-group" style={{ gap: 8 }}>
         <label className="label" style={{ margin: 0 }}>Guest *</label>
-        {groupWith ? (
+        {groupWith && !otherGuest ? (
           <div className="px-3 py-2 rounded-md border" style={{ backgroundColor: 'var(--bg-subtle)', borderColor: 'var(--border-soft)' }}>
             <p className="text-sm font-medium" style={{ color: 'var(--text-base)' }}>{groupWith.guests?.full_name}</p>
             <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
@@ -198,6 +220,52 @@ export default function ReservationForm({ onSuccess, onClose, groupWith = null, 
           />
         )}
       </div>
+
+      {/* Another guest joining a booking: who pays for them */}
+      {groupWith && otherGuest && selectedGuest && selectedGuest.id !== groupWith.guests?.id && (
+        <div className="form-group" style={{ gap: 8 }}>
+          <label className="label" style={{ margin: 0 }}>Who pays for {selectedGuest.full_name}?</label>
+          {[
+            { value: 'host', title: `${groupWith.guests?.full_name} pays`,
+              text: `Charged to ${groupWith.guests?.full_name}'s account — one bill and one invoice for the group.` },
+            { value: 'own',  title: `${selectedGuest.full_name} pays their own bill`,
+              text: `Introduced by ${groupWith.guests?.full_name}, but has their own bill and invoice.` },
+          ].map(o => (
+            <label key={o.value} className="flex items-start gap-3 rounded-lg p-3 cursor-pointer"
+              style={{
+                border: `1px solid ${chargeTo === o.value ? 'var(--brand)' : 'var(--border-soft)'}`,
+                backgroundColor: chargeTo === o.value ? 'var(--brand-subtle)' : 'var(--bg-surface)',
+              }}>
+              <input type="radio" name="rf-chargeto" value={o.value} checked={chargeTo === o.value}
+                onChange={() => setChargeTo(o.value)} style={{ accentColor: 'var(--brand)', marginTop: 3 }} />
+              <span>
+                <span className="block text-sm font-medium" style={{ color: 'var(--text-base)' }}>{o.title}</span>
+                <span className="block text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>{o.text}</span>
+              </span>
+            </label>
+          ))}
+          <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+            Adding to booking {groupWith.reservation_no}. You can change this later for any stay in the group.
+          </p>
+        </div>
+      )}
+
+      {/* Same guest already staying: keep everything on one bill */}
+      {!groupWith && sameBillWith && !noCharge && (
+        <label className="flex items-start gap-3 rounded-lg p-3 cursor-pointer"
+          style={{ border: '1px solid var(--border-soft)', backgroundColor: 'var(--bg-subtle)' }}>
+          <input type="checkbox" checked={sameBill} onChange={e => setSameBill(e.target.checked)}
+            style={{ accentColor: 'var(--brand)', marginTop: 3 }} />
+          <span>
+            <span className="block text-sm font-medium" style={{ color: 'var(--text-base)' }}>
+              Same bill as {sameBillWith.rooms?.number ? `Room ${sameBillWith.rooms.number}` : sameBillWith.reservation_no}
+            </span>
+            <span className="block text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
+              {selectedGuest?.full_name} already has this stay ({sameBillWith.reservation_no}). Rooms on one bill are paid and invoiced together.
+            </span>
+          </span>
+        </label>
+      )}
 
       {/* Dates */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

@@ -10,6 +10,7 @@ import {
   backdatedReservationSchema,
   ownerUseSchema,
   groupPaymentSchema,
+  createGroupSchema,
   updateReservationSchema,
   cancelReservationSchema,
   assignRoomSchema,
@@ -23,6 +24,9 @@ import {
   createBackdatedReservation,
   createOwnerUse,
   getReservationGroup,
+  getReservationGroupCandidates,
+  createReservationGroup,
+  removeReservationFromGroup,
   payReservationGroup,
   updateReservation,
   checkIn,
@@ -64,6 +68,28 @@ router.get('/departures/today',
 router.get('/:id/group',
   requirePermission(PERMISSIONS.RESERVATIONS.READ),
   getReservationGroup
+);
+
+// GET  /api/v1/reservations/:id/group-candidates?search=
+// Stays that can be grouped with this one (not already in a group), same guest first.
+router.get('/:id/group-candidates',
+  requirePermission(PERMISSIONS.RESERVATIONS.READ),
+  getReservationGroupCandidates
+);
+
+// POST /api/v1/reservations/:id/group
+// Tie existing stays together under one person in charge (host pays for all / introducer's guests pay their own).
+router.post('/:id/group',
+  requirePermission(PERMISSIONS.RESERVATIONS.UPDATE),
+  validate(createGroupSchema),
+  createReservationGroup
+);
+
+// DELETE /api/v1/reservations/:id/group
+// Take this stay out of its group.
+router.delete('/:id/group',
+  requirePermission(PERMISSIONS.RESERVATIONS.UPDATE),
+  removeReservationFromGroup
 );
 
 // POST /api/v1/reservations/:id/group-payment

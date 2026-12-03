@@ -349,7 +349,7 @@ export const adminResetPassword = async (userId, newPassword) => {
 export const getOrgProfile = async (orgId) => {
   const { data, error } = await supabase
     .from('organizations')
-    .select('id, name, slug, custom_domain, plan, status, created_at')
+    .select('id, name, slug, custom_domain, plan, status, subscription_status, trial_ends_at, created_at')
     .eq('id', orgId)
     .single();
   if (error) throw new AppError('Failed to fetch organisation profile.', 500);

@@ -2,7 +2,10 @@ import { useState } from 'react';
 import SlidePanel from '../../components/shared/SlidePanel';
 import { usePanelLayout }             from '../../hooks/usePanelLayout';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, Search, ChevronUp, ChevronDown } from 'lucide-react';
+import { Plus, Search, ChevronUp, ChevronDown, FileText, Edit3, User } from 'lucide-react';
+import ActionMenu from '../../components/shared/ActionMenu';
+import { printInvoice } from '../../lib/api/folioApi';
+import { useAuthStore } from '../../store/authStore';
 import { useNavigate } from 'react-router-dom';
 import * as guestApi  from '../../lib/api/guestApi';
 import DataTable       from '../../components/shared/DataTable';
@@ -28,6 +31,14 @@ export default function GuestsPage() {
 
   const qc       = useQueryClient();
   const navigate = useNavigate();
+  const canInvoice = useAuthStore(s => s.hasPermission('billing:read'));
+
+  // one menu for everything you can do to a guest from the list
+  const guestActions = (r) => [
+    { label: 'View profile', icon: User, onClick: () => navigate(`/guests/${r.id}`) },
+    { label: 'Edit', icon: Edit3, onClick: () => openEdit(r) },
+    { label: 'Print invoice', icon: FileText, hidden: !canInvoice, divider: true, onClick: () => printInvoice({ guestId: r.id }) },
+  ];
 
   const [search,   setSearch]   = useState('');
   const [category, setCategory] = useState('all');
@@ -95,10 +106,7 @@ export default function GuestsPage() {
       render: r => {
         const isOpen = panel?.guest?.id === r.id;
         if (isOpen) return null;
-        return (
-          <button onClick={e => { e.stopPropagation(); openEdit(r); }}
-            className="btn-ghost text-xs px-2 py-1">Edit</button>
-        );
+        return <div className="flex justify-end"><ActionMenu iconOnly title="Guest actions" items={guestActions(r)} /></div>;
       },
     },
   ];
@@ -117,7 +125,7 @@ export default function GuestsPage() {
           </div>
         </div>
         {panel?.guest?.id !== r.id && (
-          <button onClick={() => openEdit(r)} className="btn-ghost text-xs px-2 py-1 flex-shrink-0">Edit</button>
+          <ActionMenu iconOnly title="Guest actions" items={guestActions(r)} />
         )}
       </div>
     </div>

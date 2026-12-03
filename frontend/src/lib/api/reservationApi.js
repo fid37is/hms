@@ -17,3 +17,6 @@ export const createBackdated   = (d)      => api.post('/reservations/backdate', 
 export const createOwnerUse    = (d)      => api.post('/reservations/owner-use', d);
 export const getGroup          = (id)     => api.get(`/reservations/${id}/group`);
 export const payGroup          = (id, d)  => api.post(`/reservations/${id}/group-payment`, d);
+export const getGroupCandidates = (id, search) => api.get(`/reservations/${id}/group-candidates`, { params: search ? { search } : undefined });
+export const createGroup       = (id, d)  => api.post(`/reservations/${id}/group`, d);
+export const removeFromGroup   = (id)     => api.delete(`/reservations/${id}/group`);

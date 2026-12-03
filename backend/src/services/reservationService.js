@@ -28,6 +28,14 @@
     return d.toISOString().slice(0, 10);
   };
 
+  // A booking group's settings: its kind ('host' | 'introducer') and who is in charge of it.
+  const loadGroupRow = async (orgId, groupId) => {
+    const { data } = await supabase
+      .from('booking_groups').select('id, kind, payer_guest_id')
+      .eq('org_id', orgId).eq('id', groupId).maybeSingle();
+    return data || null;
+  };
+
   // checkOut may be null: an "open" stay has no end date and holds the room until check-out.
   //  - an existing open stay (check_out_date null) conflicts with anything that ends after it began
   //  - a new open stay conflicts with every later booking in the room
@@ -130,20 +138,29 @@
       if (dup?.length > 0) throw new AppError(`Reservation already exists: ${dup[0].reservation_no}`, 409);
     }
 
-    // Another room for a guest who already has one: rooms booked together share a group and,
-    // unless agreed otherwise, one bill (see getGroup / payGroup).
-    let groupId = null, groupSource = null;
+    // Another stay added to an existing booking (see getGroup / payGroup).
+    //   same guest       → another room for the same person: one account, one bill.
+    //   different guest  → 'host': charged to the host's account unless stated otherwise;
+    //                      'introducer': the guest has their own name and pays their own bill.
+    let groupId = null, groupSource = null, newGroupRow = null, paySeparately = false;
     if (payload.group_with) {
       const { data: src } = await supabase
         .from('reservations').select('id, guest_id, group_id, status')
         .eq('org_id', orgId).eq('id', payload.group_with).single();
       if (!src) throw new AppError('The reservation to add this room to was not found.', 404);
-      if (src.guest_id !== guest_id)
-        throw new AppError('Rooms in a group must be booked for the same guest.', 422);
       if (![RESERVATION_STATUS.CONFIRMED, RESERVATION_STATUS.CHECKED_IN].includes(src.status))
         throw new AppError('Rooms can only be added to a confirmed or in-house reservation.', 409);
       groupSource = src;
       groupId     = src.group_id || randomUUID();
+
+      const existing = src.group_id ? await loadGroupRow(orgId, src.group_id) : null;
+      const kind  = existing?.kind
+        || (src.guest_id === guest_id ? 'host' : (payload.group_kind === 'introducer' ? 'introducer' : 'host'));
+      const payer = existing ? existing.payer_guest_id : src.guest_id;
+      if (!existing) newGroupRow = { id: groupId, org_id: orgId, kind, payer_guest_id: payer, created_by: createdBy || null };
+
+      paySeparately = guest_id === payer ? false
+        : (typeof payload.pay_separately === 'boolean' ? payload.pay_separately : kind === 'introducer');
     }
 
     let resolvedRoomTypeId = payload.room_type_id || null;
@@ -198,6 +215,7 @@
         check_out_date,
         open_stay:       !check_out_date,   // started with no end date: charged nightly, discount (if any) is per night
         group_id:        groupId,
+        pay_separately:  paySeparately,
         adults:          adults   || 1,
         children:        children || 0,
         status:          RESERVATION_STATUS.CONFIRMED,
@@ -226,6 +244,8 @@
       if (error.code === '23505') throw new AppError('Duplicate reservation.', 409);
       throw new AppError('Failed to create reservation.', 500);
     }
+    if (newGroupRow)
+      await supabase.from('booking_groups').upsert(newGroupRow, { onConflict: 'id' });
     if (groupSource && !groupSource.group_id)
       await supabase.from('reservations').update({ group_id: groupId }).eq('org_id', orgId).eq('id', groupSource.id);
 
@@ -1166,18 +1186,20 @@
     await recalcFolioTotals(orgId, folioId);
   };
 
-  // ── Rooms booked together (one guest, more than one room) ───────────────────
+  // ── Stays booked together ───────────────────────────────────────────────────
   // Each room keeps its own reservation and folio (rates, room changes, housekeeping and
-  // availability all work per room). Rooms in a group share one bill by default: the guest pays for
-  // all of them together. A room marked pay_separately is settled on its own.
+  // availability all work per room). A booking group ties them to one person in charge:
+  //   host        – the group's stays are charged to the host's account and share one bill / invoice
+  //   introducer  – the guests are on the system under their own names and pay their own bills
+  // Either way a stay can be moved on or off the group bill with pay_separately.
 
   export const getGroup = async (orgId, id) => {
     const res = await getReservationById(orgId, id);
-    if (!res.group_id) return { group_id: null, members: [], combined_balance: 0 };
+    if (!res.group_id) return { group_id: null, kind: null, payer: null, members: [], combined_balance: 0 };
 
     const { data: members, error } = await supabase
       .from('reservations')
-      .select('id, reservation_no, status, check_in_date, check_out_date, open_stay, pay_separately, total_amount, rooms!room_id(number)')
+      .select('id, reservation_no, status, guest_id, check_in_date, check_out_date, open_stay, pay_separately, total_amount, rooms!room_id(number), guests!guest_id(id, full_name, phone)')
       .eq('org_id', orgId).eq('group_id', res.group_id)
       .in('status', [RESERVATION_STATUS.CONFIRMED, RESERVATION_STATUS.CHECKED_IN, RESERVATION_STATUS.CHECKED_OUT])
       .order('check_in_date').order('reservation_no');
@@ -1192,16 +1214,131 @@
     const out = (members || []).map(m => ({
       id: m.id, reservation_no: m.reservation_no, status: m.status,
       room_number: m.rooms?.number || null,
+      guest: m.guests ? { id: m.guests.id, full_name: m.guests.full_name } : null,
       check_in_date: m.check_in_date, check_out_date: m.check_out_date, open_stay: m.open_stay,
       pay_separately: !!m.pay_separately,
       folio: byRes[m.id] || null,           // null until the guest checks in
     }));
 
-    const combined = out
-      .filter(m => !m.pay_separately && m.folio?.status === 'open' && m.folio.balance > 0)
+    // Groups made before booking_groups existed have no row: they are host groups led by the first guest
+    const row     = await loadGroupRow(orgId, res.group_id);
+    const payerId = row ? row.payer_guest_id : (members?.[0]?.guest_id || null);
+    let payer = out.find(m => m.guest?.id === payerId)?.guest || null;
+    if (!payer && payerId) {
+      const { data: g } = await supabase.from('guests').select('id, full_name, phone')
+        .eq('org_id', orgId).eq('id', payerId).maybeSingle();
+      payer = g || null;
+    }
+
+    const onBill = out.filter(m => !m.pay_separately && m.folio && m.folio.status !== 'voided');
+    const combined = onBill
+      .filter(m => m.folio.status === 'open' && m.folio.balance > 0)
       .reduce((s, m) => s + m.folio.balance, 0);
 
-    return { group_id: res.group_id, members: out, combined_balance: combined };
+    return {
+      group_id: res.group_id, kind: row?.kind || 'host', payer, members: out,
+      combined_balance: combined,
+      combined_charges: onBill.reduce((s, m) => s + (m.folio.total_charges || 0), 0),
+      combined_paid:    onBill.reduce((s, m) => s + (m.folio.total_payments || 0), 0),
+    };
+  };
+
+  // Other stays that can join this one: in house or booked, and not already in a group.
+  // Stays of the same guest come first (one person with several rooms).
+  export const getGroupCandidates = async (orgId, id, search = '') => {
+    const res = await getReservationById(orgId, id);
+    const { data, error } = await supabase
+      .from('reservations')
+      .select('id, reservation_no, status, guest_id, check_in_date, check_out_date, guests!guest_id(id, full_name, phone), rooms!room_id(number)')
+      .eq('org_id', orgId).neq('id', id).is('group_id', null)
+      .in('status', [RESERVATION_STATUS.CONFIRMED, RESERVATION_STATUS.CHECKED_IN])
+      .order('check_in_date').limit(200);
+    if (error) throw new AppError('Failed to load stays to group with.', 500);
+
+    const q = String(search || '').trim().toLowerCase();
+    const rows = (data || [])
+      .map(r => ({
+        id: r.id, reservation_no: r.reservation_no, status: r.status,
+        check_in_date: r.check_in_date, check_out_date: r.check_out_date,
+        guest: r.guests ? { id: r.guests.id, full_name: r.guests.full_name } : null,
+        room_number: r.rooms?.number || null,
+        same_guest: !!res.guests?.id && r.guest_id === res.guests.id,
+      }))
+      .filter(r => !q || [r.guest?.full_name, r.room_number, r.reservation_no].some(v => String(v || '').toLowerCase().includes(q)));
+    rows.sort((a, b) => Number(b.same_guest) - Number(a.same_guest));
+    return rows.slice(0, 50);
+  };
+
+  // Tie existing stays together under one person in charge.
+  //   kind 'host'        → every stay goes on payer's account (payer defaults to this stay's guest)
+  //   kind 'introducer'  → each guest pays their own bill; payer is who brought them (may not be staying)
+  export const createGroup = async (orgId, id, { kind = 'host', payer_guest_id, with: withIds = [] }, userId) => {
+    const anchor = await getReservationById(orgId, id);
+    const ids = [...new Set([id, ...withIds])];
+    if (ids.length < 2) throw new AppError('Pick at least one other stay to group with.', 422);
+
+    const { data: rows, error } = await supabase
+      .from('reservations').select('id, reservation_no, guest_id, status, group_id, pay_separately')
+      .eq('org_id', orgId).in('id', ids);
+    if (error || (rows || []).length !== ids.length) throw new AppError('One or more of those stays were not found.', 404);
+
+    const allowed = [RESERVATION_STATUS.CONFIRMED, RESERVATION_STATUS.CHECKED_IN, RESERVATION_STATUS.CHECKED_OUT];
+    const unfit = rows.find(r => !allowed.includes(r.status));
+    if (unfit) throw new AppError(`${unfit.reservation_no} is ${String(unfit.status).replace(/_/g, ' ')} and cannot be grouped.`, 409);
+    const elsewhere = rows.find(r => r.group_id && r.group_id !== anchor.group_id);
+    if (elsewhere) throw new AppError(`${elsewhere.reservation_no} is already in another booking group. Remove it from that group first.`, 409);
+
+    const groupId  = anchor.group_id || randomUUID();
+    const existing = anchor.group_id ? await loadGroupRow(orgId, anchor.group_id) : null;
+    const gKind    = existing?.kind || kind;
+    const payer    = existing ? existing.payer_guest_id
+      : (payer_guest_id || (gKind === 'host' ? (anchor.guests?.id || null) : null));
+
+    if (gKind === 'host' && !payer) throw new AppError('Choose who is paying for the group.', 422);
+    if (payer && !existing) {
+      const { data: g } = await supabase.from('guests').select('id').eq('org_id', orgId).eq('id', payer).maybeSingle();
+      if (!g) throw new AppError('The person in charge of the group was not found.', 404);
+    }
+
+    if (!existing) {
+      const { error: gErr } = await supabase.from('booking_groups')
+        .upsert({ id: groupId, org_id: orgId, kind: gKind, payer_guest_id: payer, created_by: userId || null }, { onConflict: 'id' });
+      if (gErr) throw new AppError('Failed to create the booking group.', 500);
+    }
+
+    const joining  = rows.filter(r => !r.group_id);
+    const joinIds  = joining.map(r => r.id);
+    // host: everyone on the host's bill. introducer: everyone except the introducer pays their own.
+    const separate = gKind === 'introducer' ? joining.filter(r => r.guest_id !== payer).map(r => r.id) : [];
+    if (joinIds.length) {
+      await supabase.from('reservations').update({ group_id: groupId, pay_separately: false })
+        .eq('org_id', orgId).in('id', joinIds);
+      if (separate.length)
+        await supabase.from('reservations').update({ pay_separately: true }).eq('org_id', orgId).in('id', separate);
+    }
+
+    auditUpdate(orgId, userId, 'reservations', id, {}, { group_created: groupId, kind: gKind, payer_guest_id: payer, stays: ids });
+    return getGroup(orgId, id);
+  };
+
+  // Take a stay out of its group. A group of one is not a group, so it is dissolved when only one stay is left.
+  export const removeFromGroup = async (orgId, id, userId) => {
+    const res = await getReservationById(orgId, id);
+    if (!res.group_id) throw new AppError('This reservation is not part of a group.', 409);
+
+    await supabase.from('reservations').update({ group_id: null, pay_separately: false })
+      .eq('org_id', orgId).eq('id', id);
+
+    const { data: left } = await supabase.from('reservations').select('id')
+      .eq('org_id', orgId).eq('group_id', res.group_id);
+    if ((left || []).length < 2) {
+      await supabase.from('reservations').update({ group_id: null, pay_separately: false })
+        .eq('org_id', orgId).eq('group_id', res.group_id);
+      await supabase.from('booking_groups').delete().eq('org_id', orgId).eq('id', res.group_id);
+    }
+
+    auditUpdate(orgId, userId, 'reservations', id, { group_id: res.group_id }, { group_id: null });
+    return { removed: true };
   };
 
   // One payment for the whole group, shared out across the rooms' folios (earliest check-in first).

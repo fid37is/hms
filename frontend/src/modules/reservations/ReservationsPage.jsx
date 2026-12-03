@@ -1,9 +1,9 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import SlidePanel from '../../components/shared/SlidePanel';
 import { usePanelLayout }             from '../../hooks/usePanelLayout';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Plus, Search, ChevronUp, ChevronDown, CreditCard, FileText } from 'lucide-react';
+import { Plus, Search, ChevronUp, ChevronDown, CreditCard, FileText, Users } from 'lucide-react';
 import * as resApi        from '../../lib/api/reservationApi';
 import { printInvoice }   from '../../lib/api/folioApi';
 import DataTable          from '../../components/shared/DataTable';
@@ -17,6 +17,8 @@ import ExtendStayForm     from './components/ExtendStayForm';
 import SetCheckOutForm    from './components/SetCheckOutForm';
 import ChangeRoomForm     from './components/ChangeRoomForm';
 import DiscountForm       from './components/DiscountForm';
+import GroupStaysForm     from './components/GroupStaysForm';
+import ActionMenu         from '../../components/shared/ActionMenu';
 import { formatDate, formatCurrency } from '../../utils/format';
 import toast from 'react-hot-toast';
 import { useSubscriptionGate }    from '../../hooks/useSubscriptionGate';
@@ -71,68 +73,20 @@ function useIsMobile() {
 }
 
 function MoreMenu({ r, onMarkPaid, onCancel }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef(null);
-
-  useEffect(() => {
-    const handler = e => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, []);
-
   const canMarkPaid = ['pending','pending_transfer'].includes(r.payment_status) && r.payment_method !== 'on_arrival';
   const canCancel   = r.status === 'confirmed';                       // a checked-in guest is checked out, not cancelled
   const canInvoice  = ['checked_in','checked_out'].includes(r.status); // a folio exists from check-in onwards
+  const grouped     = !!r.group_id && !r.pay_separately;
 
   return (
-    <div ref={ref} style={{ position: 'relative' }}>
-      <button
-        onClick={e => { e.stopPropagation(); setOpen(o => !o); }}
-        className="text-xs px-2 py-1 rounded-md"
-        style={{ color: 'var(--text-muted)', backgroundColor: open ? 'var(--bg-subtle)' : 'transparent', letterSpacing: 0, lineHeight: 1 }}
-        onMouseEnter={e => e.currentTarget.style.backgroundColor = 'var(--bg-subtle)'}
-        onMouseLeave={e => { if (!open) e.currentTarget.style.backgroundColor = 'transparent'; }}>
-        ⋮
-      </button>
-      {open && (
-        <div className="card" style={{
-          position: 'absolute', right: 0, top: 'calc(100% + 4px)',
-          minWidth: 140, zIndex: 50, padding: 4,
-          boxShadow: 'var(--shadow-md)',
-        }}>
-          {canMarkPaid && (
-            <button
-              onClick={e => { e.stopPropagation(); setOpen(false); onMarkPaid(); }}
-              className="w-full text-left px-3 py-2 text-xs rounded-md flex items-center gap-2"
-              style={{ color: 'var(--s-green-text)' }}
-              onMouseEnter={e => e.currentTarget.style.backgroundColor = 'var(--s-green-bg)'}
-              onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
-              <CreditCard size={11} /> Mark as Paid
-            </button>
-          )}
-          {canInvoice && (
-            <button
-              onClick={e => { e.stopPropagation(); setOpen(false); printInvoice({ reservationId: r.id }); }}
-              className="w-full text-left px-3 py-2 text-xs rounded-md flex items-center gap-2"
-              style={{ color: 'var(--text-base)' }}
-              onMouseEnter={e => e.currentTarget.style.backgroundColor = 'var(--bg-subtle)'}
-              onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
-              <FileText size={11} /> Print Invoice
-            </button>
-          )}
-          {canCancel && (
-            <button
-              onClick={e => { e.stopPropagation(); setOpen(false); onCancel(); }}
-              className="w-full text-left px-3 py-2 text-xs rounded-md"
-              style={{ color: 'var(--s-red-text)' }}
-              onMouseEnter={e => e.currentTarget.style.backgroundColor = 'var(--s-red-bg)'}
-              onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}>
-              Cancel
-            </button>
-          )}
-        </div>
-      )}
-    </div>
+    <ActionMenu iconOnly title="More actions" items={[
+      { label: 'Mark as Paid', icon: CreditCard, hidden: !canMarkPaid, onClick: onMarkPaid },
+      { label: grouped ? 'Print Group Invoice' : 'Print Invoice', icon: FileText, hidden: !canInvoice,
+        onClick: () => printInvoice({ reservationId: r.id }) },
+      { label: 'Print invoice (this room only)', icon: FileText, hidden: !(canInvoice && grouped),
+        onClick: () => printInvoice({ reservationId: r.id, scope: 'room' }) },
+      { label: 'Cancel', danger: true, divider: true, hidden: !canCancel, onClick: onCancel },
+    ]} />
   );
 }
 
@@ -199,7 +153,7 @@ export default function ReservationsPage() {
         : String(bv).localeCompare(String(av));
     });
 
-  const panelTitle = { new: 'New Reservation', detail: 'Reservation', checkin: 'Check In', checkout: 'Check Out', extend: 'Extend Stay', setcheckout: 'Set Check-out', addroom: 'Add Room', changeroom: 'Change Room', discount: 'Discount' }[panel?.type] || '';
+  const panelTitle = { new: 'New Reservation', detail: 'Reservation', checkin: 'Check In', checkout: 'Check Out', extend: 'Extend Stay', setcheckout: 'Set Check-out', addroom: 'Add Room', addguest: "Add Another Guest's Room", group: 'Group Stays', changeroom: 'Change Room', discount: 'Discount' }[panel?.type] || '';
 
   const panelContent = () => {
     if (!panel) return null;
@@ -211,6 +165,8 @@ export default function ReservationsPage() {
       case 'extend':   return <ExtendStayForm reservation={panel.res} onSuccess={onDone} onClose={closePanel} />;
       case 'setcheckout': return <SetCheckOutForm reservation={panel.res} onSuccess={onDone} onClose={closePanel} />;
       case 'addroom':  return <ReservationForm groupWith={panel.res} onSuccess={onDone} onClose={closePanel} />;
+      case 'addguest': return <ReservationForm groupWith={panel.res} otherGuest onSuccess={onDone} onClose={closePanel} />;
+      case 'group':    return <GroupStaysForm reservation={panel.res} onSuccess={onDone} onClose={closePanel} />;
       case 'discount':   return <DiscountForm reservation={panel.res} onSuccess={onDone} onClose={closePanel} />;
       case 'changeroom': return <ChangeRoomForm reservation={panel.res} onSuccess={() => { onDone(); qc.invalidateQueries(['rooms']); qc.invalidateQueries(['rooms-available']); }} onClose={closePanel} />;
       default:         return null;
@@ -221,7 +177,17 @@ export default function ReservationsPage() {
     { key: 'reservation_no', label: 'Ref',
       render: r => <span className="font-mono text-xs font-medium" style={{ color: 'var(--brand)' }}>{r.reservation_no}</span> },
     { key: 'guest', label: 'Guest',
-      render: r => <span style={{ color: 'var(--text-base)' }}>{r.guests?.full_name || '—'}</span> },
+      render: r => (
+        <span className="inline-flex items-center gap-1.5" style={{ color: 'var(--text-base)' }}>
+          {r.guests?.full_name || '—'}
+          {r.group_id && (
+            <span title={r.pay_separately ? 'In a booking group · pays its own bill' : 'In a booking group · on the group bill'}
+              className="inline-flex items-center" style={{ color: r.pay_separately ? 'var(--text-muted)' : 'var(--brand)' }}>
+              <Users size={12} />
+            </span>
+          )}
+        </span>
+      ) },
     { key: 'room', label: 'Room',
       render: r => r.rooms?.number
         ? <span className="font-medium" style={{ color: 'var(--text-base)' }}>Room {r.rooms.number}</span>

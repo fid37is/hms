@@ -406,6 +406,128 @@ export const generateFolioReceipt = (folio, hotelConfig, opts = {}) => {
 export const generateFolioInvoice = (folio, hotelConfig) =>
   generateFolioReceipt(folio, hotelConfig, { title: 'INVOICE', badge: true, hideVoided: true, docName: 'Invoice' });
 
+// ── Combined invoice (several stays, one bill) ───────────────
+
+// Two columns of label/value pairs, same look as the folio meta block
+const drawPairs = (doc, leftPairs, rightPairs, startY) => {
+  const colW  = COL / 2 - 10;
+  const lineH = 16;
+  leftPairs.forEach(([label, value], i) => {
+    const y = startY + i * lineH;
+    doc.font(FONTS.bold).fontSize(8).fillColor(COLORS.muted).text(label, MARGIN, y, { width: 70 });
+    doc.font(FONTS.regular).fontSize(8).fillColor(COLORS.primary)
+      .text(String(value), MARGIN + 72, y, { width: colW - 72, height: 10, ellipsis: true });
+  });
+  rightPairs.forEach(([label, value], i) => {
+    const y = startY + i * lineH;
+    const x = MARGIN + colW + 20;
+    doc.font(FONTS.bold).fontSize(8).fillColor(COLORS.muted).text(label, x, y, { width: 65 });
+    doc.font(FONTS.regular).fontSize(8).fillColor(COLORS.primary)
+      .text(String(value), x + 67, y, { width: colW - 67, height: 10, ellipsis: true });
+  });
+  return startY + Math.max(leftPairs.length, rightPairs.length) * lineH + 12;
+};
+
+// A band naming one stay: room, guest, dates and folio
+const drawStayBand = (doc, folio, y) => {
+  const r = folio.reservation || {};
+  const room  = r.room?.number ? `Room ${r.room.number}` : 'Room TBA';
+  const dates = `${formatDate(r.check_in_date)} to ${r.check_out_date ? formatDate(r.check_out_date) : 'open stay'}`;
+  fillRect(doc, MARGIN, y, COL, 20, '#eef2ff');
+  doc.font(FONTS.bold).fontSize(8.5).fillColor(COLORS.primary)
+    .text(`${room}  ·  ${r.guest?.full_name || '—'}`, MARGIN + 6, y + 6, { width: COL * 0.5, height: 11, ellipsis: true });
+  doc.font(FONTS.regular).fontSize(7.5).fillColor(COLORS.muted)
+    .text(`${dates}  ·  ${folio.folio_no || ''}`, MARGIN + COL * 0.5, y + 6.5, { width: COL * 0.5 - 6, height: 10, ellipsis: true, align: 'right' });
+  return y + 26;
+};
+
+/**
+ * One invoice for several stays on the same bill (a host's group, or everything billed to one guest).
+ * Each stay is listed under its own band with a subtotal, then the payments received and the total.
+ *
+ * @param {{ folios: object[], payer: object|null }} bundle - from folioService.getInvoiceBundle
+ */
+export const generateGroupInvoice = (bundle, hotelConfig) => {
+  const config = hotelConfig || {};
+  const payer  = bundle.payer || {};
+
+  const folios = (bundle.folios || []).map(f => ({
+    ...f,
+    folio_items: (f.folio_items || []).filter(i => !i.is_voided),
+    payments:    (f.payments    || []).filter(p => p.status === 'completed'),
+  }));
+  const sum = (rows, key) => rows.reduce((s, r) => s + (r[key] || 0), 0);
+
+  const allItems = folios.flatMap(f => f.folio_items);
+  const allPays  = folios
+    .flatMap(f => f.payments.map(p => ({
+      ...p,
+      payment_no: `${p.payment_no || p.gateway_ref || ''}${f.reservation?.room?.number ? `  ·  Rm ${f.reservation.room.number}` : ''}`,
+    })))
+    .sort((a, b) => new Date(a.received_at) - new Date(b.received_at));
+
+  const total = sum(allItems, 'amount');
+  const paid  = sum(allPays, 'amount');
+  const badge = total - paid <= 0 ? 'PAID' : paid > 0 ? 'PART PAID' : 'UNPAID';
+
+  const doc = new PDFDocument({
+    size: 'A4',
+    margins: { top: MARGIN, bottom: MARGIN, left: MARGIN, right: MARGIN },
+    info: {
+      Title:   `Invoice - ${payer.full_name || 'Group'}`,
+      Author:  config.hotel_name || 'Hotel',
+      Subject: 'Invoice',
+    },
+  });
+
+  const printedAt = new Date().toISOString();
+  const stays     = folios.map(f => f.reservation).filter(Boolean);
+  const ins       = stays.map(r => r.check_in_date).filter(Boolean).sort();
+  const openEnded = stays.some(r => !r.check_out_date);
+  const lastOut   = stays.map(r => r.check_out_date).filter(Boolean).sort().pop();
+
+  let y = drawHeader(doc, config, 'INVOICE', badge);
+  rule(doc, y - 8, COLORS.border);
+  y = drawPairs(doc, [
+    ['Bill To',       payer.full_name || '—'],
+    ['Phone',         payer.phone || '—'],
+    ['Email',         payer.email || '—'],
+    ['Invoice Date',  formatDate(new Date())],
+  ], [
+    ['Rooms',    String(folios.length)],
+    ['From',     ins.length ? formatDate(ins[0]) : '—'],
+    ['To',       openEnded ? 'Open' : (lastOut ? formatDate(lastOut) : '—')],
+    ['Payment',  badge === 'PAID' ? 'Paid' : badge === 'PART PAID' ? 'Part paid' : 'Unpaid'],
+  ], y);
+  rule(doc, y, COLORS.border);
+  y += 12;
+
+  doc.font(FONTS.bold).fontSize(9).fillColor(COLORS.primary).text('CHARGES', MARGIN, y);
+  y = doc.y + 6;
+
+  folios.forEach((f) => {
+    if (y > doc.page.height - 170) { doc.addPage(); y = MARGIN; }
+    y = drawStayBand(doc, f, y);
+    y = drawChargesTable(doc, f.folio_items, y);
+    if (y > doc.page.height - MARGIN - 90) { doc.addPage(); y = MARGIN; }
+    doc.font(FONTS.bold).fontSize(8).fillColor(COLORS.primary)
+      .text(`Room subtotal`, MARGIN + 250, y, { width: 150, align: 'right' });
+    doc.text(fmt(sum(f.folio_items, 'amount')), MARGIN + 408, y, { width: 84, align: 'right' });
+    y += 24;
+  });
+
+  if (allPays.length) {
+    if (y > doc.page.height - 150) { doc.addPage(); y = MARGIN; }
+    y = drawPaymentsTable(doc, allPays, y);
+    y += 8;
+  }
+  if (y > doc.page.height - 130) { doc.addPage(); y = MARGIN; }
+  drawSummary(doc, { folio_items: allItems, payments: allPays }, y, true);
+  drawFooter(doc, config, printedAt);
+
+  return doc;
+};
+
 /**
  * Buffers the full PDF into memory. Useful for email attachments.
  *

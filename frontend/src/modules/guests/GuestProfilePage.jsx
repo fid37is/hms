@@ -1,7 +1,10 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Phone, Mail, Flag, Building2, CreditCard, Calendar, MapPin, Edit3, BedDouble, ChevronRight } from 'lucide-react';
+import { ArrowLeft, Phone, Mail, Flag, Building2, CreditCard, Calendar, MapPin, Edit3, BedDouble, ChevronRight, FileText, Users } from 'lucide-react';
+import ActionMenu from '../../components/shared/ActionMenu';
+import { printInvoice } from '../../lib/api/folioApi';
+import { useAuthStore } from '../../store/authStore';
 import * as guestApi from '../../lib/api/guestApi';
 import LoadingSpinner from '../../components/shared/LoadingSpinner';
 import GuestForm from './components/GuestForm';
@@ -52,8 +55,13 @@ function InfoRow({ icon: Icon, label, value }) {
   );
 }
 
-function ReservationCard({ res, onSelect }) {
+function ReservationCard({ res, onSelect, canInvoice }) {
   const s = STATUS_STYLES[res.status] || STATUS_STYLES.confirmed;
+  const billable = ['checked_in', 'checked_out'].includes(res.status) && !!res.folio;
+  const onGroupBill = !!res.group_id && !res.pay_separately;
+  // what the stay has really been billed (an open stay's reservation total stays 0 until check-out)
+  const billed  = res.folio ? res.folio.total_charges : (res.total_amount ?? 0);
+  const owing   = res.folio?.balance > 0 ? res.folio.balance : 0;
   const isActive = res.status === 'checked_in';
   const isOpenStay = !res.check_out_date;
   const nights = isOpenStay ? null : Math.max(1, Math.round((new Date(res.check_out_date) - new Date(res.check_in_date)) / 86400000));
@@ -83,7 +91,21 @@ function ReservationCard({ res, onSelect }) {
             <p className="text-xs font-mono" style={{ color:'var(--text-muted)' }}>{res.reservation_no}</p>
           </div>
           <div className="flex items-center gap-2 flex-shrink-0">
+            {res.group_id && (
+              <span title={res.pay_separately ? 'In a booking group · pays its own bill' : 'In a booking group · on the group bill'}
+                style={{ color: res.pay_separately ? 'var(--text-muted)' : 'var(--brand)', display: 'inline-flex' }}>
+                <Users size={13} />
+              </span>
+            )}
             <span className="text-xs font-medium px-2 py-0.5 rounded-full" style={{ backgroundColor:s.bg, color:s.text }}>{s.label}</span>
+            {canInvoice && billable && (
+              <ActionMenu iconOnly title="Invoice" items={[
+                { label: onGroupBill ? 'Print group invoice' : 'Print invoice', icon: FileText,
+                  onClick: () => printInvoice({ reservationId: res.id }) },
+                { label: 'Print invoice (this room only)', icon: FileText, hidden: !onGroupBill,
+                  onClick: () => printInvoice({ reservationId: res.id, scope: 'room' }) },
+              ]} />
+            )}
             <ChevronRight size={14} style={{ color:'var(--text-muted)' }} />
           </div>
         </div>
@@ -103,7 +125,8 @@ function ReservationCard({ res, onSelect }) {
           </div>
           <div className="text-right ml-2">
             <p className="text-xs" style={{ color:'var(--text-muted)' }}>Total</p>
-            <p className="text-sm font-bold mt-0.5" style={{ color:'var(--brand)' }}>{formatCurrency(res.total_amount ?? 0)}</p>
+            <p className="text-sm font-bold mt-0.5" style={{ color:'var(--brand)' }}>{formatCurrency(billed ?? 0)}</p>
+            {owing > 0 && <p className="text-xs mt-0.5" style={{ color:'var(--s-red-text)' }}>Owes {formatCurrency(owing)}</p>}
           </div>
         </div>
         {res.special_requests && (
@@ -120,6 +143,7 @@ export default function GuestProfilePage() {
   const { id }   = useParams();
   const navigate = useNavigate();
   const qc       = useQueryClient();
+  const canInvoice = useAuthStore(s => s.hasPermission('billing:read'));
   const [showEdit,    setShowEdit]    = useState(false);
   const [selectedRes, setSelectedRes] = useState(null);
   const [activeTab,   setActiveTab]   = useState('all');
@@ -167,6 +191,8 @@ export default function GuestProfilePage() {
   const displayed   = { all:reservations, active, upcoming, past, cancelled }[activeTab] || reservations;
   const initials    = (guest.full_name || '?').charAt(0).toUpperCase();
   const currentStay = active[0];
+  // one invoice for everything billed to this guest (all rooms still open, or the latest bill once settled)
+  const hasBill = reservations.some(r => ['checked_in', 'checked_out'].includes(r.status) && r.folio);
 
   return (
     <div style={{ display:'flex', position:'relative' }}>
@@ -246,6 +272,13 @@ export default function GuestProfilePage() {
                     <ChevronRight size={14} color="white" className="flex-shrink-0 opacity-70" />
                   </button>
                 )}
+
+                {canInvoice && hasBill && (
+                  <button onClick={() => printInvoice({ guestId: id })} className="btn-secondary text-sm w-full mt-3 whitespace-nowrap"
+                    title="One invoice for all of this guest's open stays">
+                    <FileText size={14} /> Print Invoice
+                  </button>
+                )}
               </div>
 
               <div className="card p-5 space-y-4">
@@ -311,7 +344,7 @@ export default function GuestProfilePage() {
                     </div>
                   ) : (
                     <div className="space-y-3">
-                      {displayed.map(res => <ReservationCard key={res.id} res={res} onSelect={setSelectedRes} />)}
+                      {displayed.map(res => <ReservationCard key={res.id} res={res} onSelect={setSelectedRes} canInvoice={canInvoice} />)}
                     </div>
                   )}
                 </div>
@@ -322,7 +355,7 @@ export default function GuestProfilePage() {
       </div>
 
       <SlidePanel open={!!selectedRes} onClose={() => setSelectedRes(null)} title="Reservation">
-        <ReservationDetail reservation={selectedRes} onAction={() => {}} />
+        {selectedRes && <ReservationDetail reservation={selectedRes} />}
       </SlidePanel>
 
       <SlidePanel open={showEdit} onClose={() => setShowEdit(false)} title={`Edit · ${guest?.full_name}`}>

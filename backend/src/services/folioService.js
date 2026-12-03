@@ -7,7 +7,7 @@ import { CURRENCY } from '../config/constants.js';
 const assembleFolio = async (orgId, folio) => {
   const [resResult, itemsResult, paymentsResult] = await Promise.all([
     supabase.from('reservations')
-      .select('id, reservation_no, status, check_in_date, check_out_date, rate_per_night, total_amount, guest_id, room_id')
+      .select('id, reservation_no, status, check_in_date, check_out_date, rate_per_night, total_amount, guest_id, room_id, group_id, pay_separately')
       .eq('org_id', orgId).eq('id', folio.reservation_id).single(),
     supabase.from('folio_items')
       .select('id, department, description, quantity, unit_price, amount, tax_amount, is_voided, void_reason, voided_at, posted_by, posted_at')
@@ -249,19 +249,21 @@ export const closeShift = async (orgId, staffId, closingBalance, notes) => {
   return data;
 };
 
+const OPEN_FOLIO_SELECT = `
+      id, folio_no, status, total_charges, total_payments, balance, created_at,
+      reservations (
+        id, reservation_no, check_in_date, check_out_date, group_id, pay_separately,
+        rooms ( number ),
+        guests ( id, full_name, phone )
+      )
+    `;
+
 export const getOpenFolios = async (orgId, page = 1, limit = 25) => {
   const from = (page - 1) * limit;
 
   const { data, error, count } = await supabase
     .from('folios')
-    .select(`
-      id, folio_no, status, total_charges, total_payments, balance, created_at,
-      reservations (
-        id, reservation_no, check_in_date, check_out_date,
-        rooms ( number ),
-        guests ( id, full_name, phone )
-      )
-    `, { count: 'exact' })
+    .select(OPEN_FOLIO_SELECT, { count: 'exact' })
     .eq('org_id', orgId)
     .eq('status', 'open')
     .gt('balance', 0)
@@ -269,5 +271,124 @@ export const getOpenFolios = async (orgId, page = 1, limit = 25) => {
     .range(from, from + limit - 1);
 
   if (error) throw new AppError('Failed to fetch open folios.', 500);
-  return { data: data || [], total: count || 0 };
+  let rows = data || [];
+
+  // Stays in a booking group are shown (and paid, and invoiced) together: pull in the rest of any
+  // group that is only partly on this page, and say who is in charge of each group.
+  const groups = {};
+  const groupIds = [...new Set(rows.map(f => f.reservations?.group_id).filter(Boolean))];
+  if (groupIds.length) {
+    const [{ data: gRows }, { data: resRows }] = await Promise.all([
+      supabase.from('booking_groups').select('id, kind, payer_guest_id').eq('org_id', orgId).in('id', groupIds),
+      supabase.from('reservations').select('id').eq('org_id', orgId).in('group_id', groupIds),
+    ]);
+
+    const payerIds = [...new Set((gRows || []).map(g => g.payer_guest_id).filter(Boolean))];
+    const { data: payers } = payerIds.length
+      ? await supabase.from('guests').select('id, full_name').eq('org_id', orgId).in('id', payerIds)
+      : { data: [] };
+    const payerById = Object.fromEntries((payers || []).map(g => [g.id, g]));
+    for (const g of gRows || [])
+      groups[g.id] = { kind: g.kind, payer: g.payer_guest_id ? (payerById[g.payer_guest_id] || null) : null };
+    // a group made before booking_groups existed is a host group
+    for (const gid of groupIds) if (!groups[gid]) groups[gid] = { kind: 'host', payer: null };
+
+    const have = new Set(rows.map(f => f.id));
+    const { data: sibs } = await supabase
+      .from('folios').select(OPEN_FOLIO_SELECT)
+      .eq('org_id', orgId).eq('status', 'open').gt('balance', 0)
+      .in('reservation_id', (resRows || []).map(r => r.id));
+    rows = [...rows, ...(sibs || []).filter(f => !have.has(f.id))];
+  }
+
+  return { data: rows, total: count || 0, groups };
+};
+
+// ── Invoice bundles ─────────────────────────────────────────────────────────
+// One invoice can cover several stays: the rooms of a booking group that are on the group's bill,
+// or everything that is billed to one guest. Each stay keeps its own folio; the invoice just joins them.
+
+const BILLABLE = ['checked_in', 'checked_out'];
+
+const getGuestBrief = async (orgId, guestId) => {
+  const { data } = await supabase.from('guests').select('id, full_name, email, phone')
+    .eq('org_id', orgId).eq('id', guestId).maybeSingle();
+  return data || null;
+};
+
+const foliosForReservations = async (orgId, reservationIds) => {
+  if (!reservationIds.length) return [];
+  const { data } = await supabase.from('folios')
+    .select('id, folio_no, status, total_charges, total_payments, balance, notes, closed_at, closed_by, created_at, reservation_id, guest_id')
+    .eq('org_id', orgId).in('reservation_id', reservationIds).neq('status', 'voided')
+    .order('created_at');
+  const folios = await Promise.all((data || []).map(f => assembleFolio(orgId, f)));
+  return folios.sort((a, b) =>
+    String(a.reservation?.check_in_date || '').localeCompare(String(b.reservation?.check_in_date || '')));
+};
+
+// Everything billed to one guest: their own stays (unless those sit on someone else's group bill) plus
+// the stays of a group they are in charge of that were put on their account. In-house or unsettled
+// bills only; when everything is settled, the most recent bill so it can still be reprinted.
+const guestInvoiceBundle = async (orgId, guestId) => {
+  const payer = await getGuestBrief(orgId, guestId);
+  if (!payer) throw new AppError('Guest not found.', 404);
+
+  const sel = 'id, guest_id, group_id, pay_separately, status';
+  const [{ data: own }, { data: led }] = await Promise.all([
+    supabase.from('reservations').select(sel).eq('org_id', orgId).eq('guest_id', guestId).in('status', BILLABLE),
+    supabase.from('booking_groups').select('id').eq('org_id', orgId).eq('payer_guest_id', guestId),
+  ]);
+  const ledIds = (led || []).map(g => g.id);
+
+  let charged = [];
+  if (ledIds.length) {
+    const { data } = await supabase.from('reservations').select(sel)
+      .eq('org_id', orgId).in('group_id', ledIds).eq('pay_separately', false).in('status', BILLABLE);
+    charged = data || [];
+  }
+
+  const otherGroupIds = [...new Set((own || []).map(r => r.group_id).filter(g => g && !ledIds.includes(g)))];
+  let payerOf = {};
+  if (otherGroupIds.length) {
+    const { data } = await supabase.from('booking_groups').select('id, payer_guest_id')
+      .eq('org_id', orgId).in('id', otherGroupIds);
+    payerOf = Object.fromEntries((data || []).map(g => [g.id, g.payer_guest_id]));
+  }
+  const mine = (own || []).filter(r =>
+    !(r.group_id && !r.pay_separately && payerOf[r.group_id] && payerOf[r.group_id] !== guestId));
+
+  const all = await foliosForReservations(orgId, [...new Set([...mine, ...charged].map(r => r.id))]);
+  if (!all.length) throw new AppError('This guest has no stay with a bill yet.', 404);
+
+  const open = all.filter(f => f.status === 'open');
+  const folios = open.length
+    ? open
+    : [[...all].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0]];
+  return { folios, payer, kind: charged.length ? 'host' : null, combined: folios.length > 1 };
+};
+
+// What an invoice covers.
+//   { guestId }                     everything billed to that guest
+//   { folioId | reservationId }     that stay's bill; when the stay is on a group bill, the whole group's
+//                                   bill (scope 'room' forces just that room)
+export const getInvoiceBundle = async (orgId, { folioId, reservationId, guestId, scope = 'auto' }) => {
+  if (guestId) return guestInvoiceBundle(orgId, guestId);
+
+  const folio  = folioId ? await getFolioById(orgId, folioId) : await getFolioByReservation(orgId, reservationId);
+  const single = { folios: [folio], payer: folio.reservation?.guest || null, kind: null, combined: false };
+  if (scope === 'room') return single;
+
+  const res = folio.reservation;
+  if (!res?.group_id || res.pay_separately) return single;
+
+  const { data: members } = await supabase.from('reservations').select('id')
+    .eq('org_id', orgId).eq('group_id', res.group_id).eq('pay_separately', false).in('status', BILLABLE);
+  const folios = await foliosForReservations(orgId, (members || []).map(m => m.id));
+  if (folios.length < 2) return single;
+
+  const { data: grp } = await supabase.from('booking_groups').select('kind, payer_guest_id')
+    .eq('org_id', orgId).eq('id', res.group_id).maybeSingle();
+  const payer = grp?.payer_guest_id ? await getGuestBrief(orgId, grp.payer_guest_id) : (res.guest || null);
+  return { folios, payer, kind: grp?.kind || 'host', combined: true };
 };

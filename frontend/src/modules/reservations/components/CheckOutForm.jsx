@@ -6,7 +6,9 @@ import * as folioApi from '../../../lib/api/folioApi';
 import { printInvoice } from '../../../lib/api/folioApi';
 import { formatDate, formatCurrency } from '../../../utils/format';
 import LoadingSpinner from '../../../components/shared/LoadingSpinner';
-import { FileText, Percent } from 'lucide-react';
+import { FileText, Percent, Eye, CalendarPlus } from 'lucide-react';
+import ActionMenu from '../../../components/shared/ActionMenu';
+import { groupTitle } from '../../../utils/group';
 import { useAuthStore } from '../../../store/authStore';
 import { calcDiscount } from '../../../utils/pricing';
 import toast from 'react-hot-toast';
@@ -21,6 +23,7 @@ export default function CheckOutForm({ reservation: res, onSuccess, onExtend }) 
   const [payMethod,   setPayMethod]   = useState('cash');
   const [payNotes,    setPayNotes]    = useState('');
   const [showPay,     setShowPay]     = useState(false);
+  const [payScope,    setPayScope]    = useState('room');   // 'room' | 'group' — when the stay is on a group bill
 
   // Goodwill discount: a one-off reduction of what is still owed (e.g. the bill was a surprise)
   const canDiscount = useAuthStore(st => st.hasPermission('billing:discount'));
@@ -37,16 +40,28 @@ export default function CheckOutForm({ reservation: res, onSuccess, onExtend }) 
     throwOnError: false,
   });
 
+  // Booked together with other stays: when this stay is on the group's bill, payment can cover the whole group
+  const { data: group } = useQuery({
+    queryKey: ['res-group', res.id],
+    queryFn:  () => resApi.getGroup(res.id).then(r => r.data.data),
+    enabled:  !!res.group_id,
+  });
+  const me           = group?.members?.find(m => m.id === res.id);
+  const onGroupBill  = !!group?.group_id && !!me && !me.pay_separately;
+  const groupBalance = group?.combined_balance || 0;
+  const groupSize    = group?.members?.filter(m => !m.pay_separately).length || 0;
+
+  const afterPayment = () => {
+    setPayAmount(''); setPayNotes(''); setShowPay(false); setPayScope('room');
+    refetch();
+    ['folio-res', 'res-group', 'open-folios', 'folio'].forEach(k => qc.invalidateQueries([k]));
+    qc.invalidateQueries(['reservations']);
+    qc.invalidateQueries(['reservation', res.id]);
+  };
+
   const addPayment = useMutation({
-    mutationFn: (d) => folioApi.addPayment(folio.id, d),
-    onSuccess: () => {
-      toast.success('Payment recorded');
-      setPayAmount(''); setPayNotes(''); setShowPay(false);
-      refetch();
-      qc.invalidateQueries(['folio-res', res.id]);
-      qc.invalidateQueries(['reservations']);
-      qc.invalidateQueries(['reservation', res.id]);
-    },
+    mutationFn: ({ scope, ...d }) => scope === 'group' ? resApi.payGroup(res.id, d) : folioApi.addPayment(folio.id, d),
+    onSuccess: (_r, v) => { toast.success(v.scope === 'group' ? 'Group payment recorded' : 'Payment recorded'); afterPayment(); },
     onError: (e) => toast.error(e.response?.data?.message || 'Payment failed'),
   });
 
@@ -116,6 +131,14 @@ export default function CheckOutForm({ reservation: res, onSuccess, onExtend }) 
             {balance > 0 ? formatCurrency(balance) : '✓ Settled'}
           </span>
         </div>
+        {onGroupBill && groupSize > 1 && (
+          <div className="flex justify-between text-xs">
+            <span style={{ color: 'var(--text-muted)' }}>{groupTitle(group.kind, group.payer)} · {groupSize} stays</span>
+            <span className="font-medium" style={{ color: 'var(--text-sub)' }}>
+              Group balance {groupBalance > 0 ? formatCurrency(groupBalance) : 'settled'}
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Outstanding balance — collect payment inline */}
@@ -127,12 +150,12 @@ export default function CheckOutForm({ reservation: res, onSuccess, onExtend }) 
           </p>
           {!showPay && !showDisc && (
             <div className="flex gap-2">
-              <button onClick={() => { setShowPay(true); setPayAmount(String(Math.round(balance / 100))); }}
-                className="btn-primary text-xs">
+              <button onClick={() => { setShowPay(true); setPayScope('room'); setPayAmount(String(Math.round(balance / 100))); }}
+                className="btn-primary text-xs flex-1 whitespace-nowrap">
                 Collect Payment
               </button>
               {canDiscount && (
-                <button onClick={() => setShowDisc(true)} className="btn-secondary text-xs flex items-center gap-1.5">
+                <button onClick={() => setShowDisc(true)} className="btn-secondary text-xs flex-1 whitespace-nowrap">
                   <Percent size={12} /> Give Discount
                 </button>
               )}
@@ -181,10 +204,23 @@ export default function CheckOutForm({ reservation: res, onSuccess, onExtend }) 
           )}
           {showPay && (
             <div className="space-y-3">
+              {onGroupBill && groupBalance > balance && (
+                <div className="form-group">
+                  <label className="label">Apply payment to</label>
+                  <select className="input" value={payScope}
+                    onChange={e => {
+                      setPayScope(e.target.value);
+                      setPayAmount(String(Math.round((e.target.value === 'group' ? groupBalance : balance) / 100)));
+                    }}>
+                    <option value="room">This room only — {formatCurrency(balance)}</option>
+                    <option value="group">All {groupSize} stays on the group bill — {formatCurrency(groupBalance)}</option>
+                  </select>
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-3">
                 <div className="form-group">
                   <label className="label">Amount (₦)</label>
-                  <input type="number" className="input" min="1" max={balance}
+                  <input type="number" className="input" min="1" max={(payScope === 'group' ? groupBalance : balance) / 100}
                     value={payAmount} onChange={e => setPayAmount(e.target.value)} />
                 </div>
                 <div className="form-group">
@@ -200,7 +236,7 @@ export default function CheckOutForm({ reservation: res, onSuccess, onExtend }) 
                 value={payNotes} onChange={e => setPayNotes(e.target.value)} />
               <div className="flex gap-2 justify-end">
                 <button
-                  onClick={() => addPayment.mutate({ amount: Math.round(Number(payAmount) * 100), method: payMethod, notes: payNotes })}
+                  onClick={() => addPayment.mutate({ scope: payScope, amount: Math.round(Number(payAmount) * 100), method: payMethod, notes: payNotes })}
                   disabled={addPayment.isPending || !payAmount}
                   className="btn-primary text-xs">
                   {addPayment.isPending ? 'Recording…' : 'Record Payment'}
@@ -212,27 +248,28 @@ export default function CheckOutForm({ reservation: res, onSuccess, onExtend }) 
         </div>
       )}
 
-      {/* Actions */}
-      <div className="flex gap-2 justify-end">
-        {folio && (
-          <button onClick={() => printInvoice({ folioId: folio.id })} className="btn-secondary text-sm flex items-center gap-1.5">
-            <FileText size={14} /> Print Invoice
-          </button>
-        )}
-        {folio && (
-          <button onClick={() => navigate(`/folio/${folio.id}`)} className="btn-secondary text-sm">
-            View Folio
-          </button>
-        )}
-        {onExtend && (
-          <button onClick={onExtend} className="btn-secondary text-sm">
-            Extend Stay
-          </button>
+      {/* Actions — Print Invoice and the rest in one menu, the main action on its own full-width row */}
+      <div className="flex flex-col gap-2">
+        {(folio || onExtend) && (
+          <div className="flex gap-2">
+            {folio && (
+              <button onClick={() => printInvoice({ folioId: folio.id })}
+                className="btn-secondary text-sm flex-1 whitespace-nowrap">
+                <FileText size={14} /> {onGroupBill && groupSize > 1 ? 'Group Invoice' : 'Print Invoice'}
+              </button>
+            )}
+            <ActionMenu label="More" className="flex-1" items={[
+              { label: 'View Folio', icon: Eye, hidden: !folio, onClick: () => navigate(`/folio/${folio.id}`) },
+              { label: res.check_out_date ? 'Extend Stay' : 'Set Check-out', icon: CalendarPlus, hidden: !onExtend, onClick: onExtend },
+              { label: 'Print invoice (this room only)', icon: FileText, hidden: !(folio && onGroupBill && groupSize > 1),
+                onClick: () => printInvoice({ folioId: folio.id, scope: 'room' }) },
+            ]} />
+          </div>
         )}
         <button
           onClick={confirmCheckOut}
           disabled={checkOut.isPending}
-          className="btn-primary text-sm"
+          className="btn-primary text-sm w-full whitespace-nowrap"
         >
           {checkOut.isPending ? 'Checking out…' : balance > 0 ? 'Check Out (Unsettled)' : 'Confirm Check-out'}
         </button>

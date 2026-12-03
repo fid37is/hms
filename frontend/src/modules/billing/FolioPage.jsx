@@ -1,7 +1,10 @@
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Plus, CreditCard, XCircle, FileText } from 'lucide-react';
+import { ArrowLeft, Plus, CreditCard, XCircle, FileText, Users } from 'lucide-react';
+import * as resApi from '../../lib/api/reservationApi';
+import ActionMenu from '../../components/shared/ActionMenu';
+import { groupTitle } from '../../utils/group';
 import * as folioApi from '../../lib/api/folioApi';
 import LoadingSpinner from '../../components/shared/LoadingSpinner';
 import StatusBadge    from '../../components/shared/StatusBadge';
@@ -25,6 +28,14 @@ export default function FolioPage() {
     queryFn:  () => folioApi.getFolioById(id).then(r => r.data.data),
   });
 
+  // Stays booked together share one bill: the invoice covers the whole group unless "this room only" is chosen
+  const resId = folio?.reservation?.id;
+  const { data: group } = useQuery({
+    queryKey: ['res-group', resId],
+    queryFn:  () => resApi.getGroup(resId).then(r => r.data.data),
+    enabled:  !!folio?.reservation?.group_id,
+  });
+
   const doVoid = useMutation({
     mutationFn: () => folioApi.voidCharge(id, voidItem.id, { reason: voidReason }),
     onSuccess: () => {
@@ -42,6 +53,7 @@ export default function FolioPage() {
   const items    = folio.folio_items    || [];
   const payments = folio.payments       || [];
   const balance  = folio.balance        || 0;
+  const onGroupBill = !!folio.reservation?.group_id && !folio.reservation?.pay_separately;
 
   return (
     <div className="space-y-5 max-w-4xl">
@@ -57,22 +69,28 @@ export default function FolioPage() {
           </div>
           <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
             {folio.reservation?.guest?.full_name} · {folio.reservation?.reservation_no}
+            {group?.group_id && (
+              <span className="inline-flex items-center gap-1 ml-2" style={{ color: 'var(--brand)' }}>
+                <Users size={11} /> {groupTitle(group.kind, group.payer)}{folio.reservation?.pay_separately ? ' · pays own bill' : ''}
+              </span>
+            )}
           </p>
         </div>
         <div className="flex gap-2">
-          <button onClick={() => folioApi.printInvoice({ folioId: id })} className="btn-secondary">
-            <FileText size={14} /> Print Invoice
-          </button>
-          {folio.status === 'open' && folio.reservation?.status !== 'checked_out' && (
-            <button onClick={() => setShowCharge(true)} className="btn-secondary">
-              <Plus size={14} /> Add Charge
-            </button>
-          )}
           {folio.status === 'open' && balance > 0 && (
-            <button onClick={() => setShowPayment(true)} className="btn-primary">
+            <button onClick={() => setShowPayment(true)} className="btn-primary whitespace-nowrap">
               <CreditCard size={14} /> Payment
             </button>
           )}
+          <ActionMenu label="More" items={[
+            { label: onGroupBill ? 'Print group invoice' : 'Print invoice', icon: FileText,
+              onClick: () => folioApi.printInvoice({ folioId: id }) },
+            { label: 'Print invoice (this room only)', icon: FileText, hidden: !onGroupBill,
+              onClick: () => folioApi.printInvoice({ folioId: id, scope: 'room' }) },
+            { label: 'Add charge', icon: Plus, divider: true,
+              hidden: !(folio.status === 'open' && folio.reservation?.status !== 'checked_out'),
+              onClick: () => setShowCharge(true) },
+          ]} />
         </div>
       </div>
 
