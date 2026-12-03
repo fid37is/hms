@@ -57,7 +57,7 @@ export const getAllTasks = async (orgId, filters = {}, page = 1, limit = 20) => 
 
   let q = supabase
     .from('housekeeping_tasks')
-    .select(`id, room_id, task_type, priority, status, notes, started_at, completed_at,
+    .select(`id, room_id, task_type, priority, status, notes, created_at, started_at, completed_at,
       rooms ( id, number, floor, room_types ( name ) ),
       assigned:assigned_to ( id, full_name ),
       assigner:assigned_by ( id, full_name )`, { count: 'exact' })
@@ -78,7 +78,7 @@ export const getAllTasks = async (orgId, filters = {}, page = 1, limit = 20) => 
 export const getTaskById = async (orgId, id) => {
   const { data, error } = await supabase
     .from('housekeeping_tasks')
-    .select(`id, room_id, task_type, priority, status, notes, started_at, completed_at,
+    .select(`id, room_id, task_type, priority, status, notes, created_at, started_at, completed_at,
       rooms ( id, number, floor, room_types ( name ) ),
       assigned:assigned_to ( id, full_name ),
       assigner:assigned_by ( id, full_name )`)

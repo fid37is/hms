@@ -1,4 +1,5 @@
 import { Play, CheckCircle, ShieldCheck, Pencil } from 'lucide-react';
+import { formatDateTime } from '../../../utils/format';
 
 const COLUMNS = [
   { status: 'pending',     label: 'Pending',     color: 'var(--s-yellow-text)' },
@@ -60,6 +61,13 @@ function TaskCard({ task, onStart, onComplete, onInspect, onEdit }) {
       {!task.assigned?.full_name && (
         <span className="text-xs italic" style={{ color: 'var(--text-muted)' }}>Unassigned</span>
       )}
+
+      <div className="text-xs space-y-0.5" style={{ color: 'var(--text-muted)' }}>
+        <p>Created: {formatDateTime(task.created_at)}</p>
+        {task.completed_at && (
+          <p style={{ color: 'var(--s-green-text)' }}>Resolved: {formatDateTime(task.completed_at)}</p>
+        )}
+      </div>
 
       <div className="flex items-center justify-between pt-1">
         <span className="text-xs capitalize font-medium" style={{ color: PRIORITY_COLOR[task.priority] }}>
