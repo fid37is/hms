@@ -2,6 +2,9 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { UserPlus, Sparkles, Wrench, Pencil } from 'lucide-react';
+import ActionMenu from '../../../components/shared/ActionMenu';
+import { useAuthStore } from '../../../store/authStore';
+import { roomStatusItems } from '../roomStatusItems';
 import toast from 'react-hot-toast';
 import * as roomApi from '../../../lib/api/roomApi';
 import * as hkApi   from '../../../lib/api/housekeepingApi';
@@ -56,8 +59,25 @@ function RoomCard({ room, onView, onEdit }) {
   const navigate = useNavigate();
   const qc       = useQueryClient();
   const [confirm, setConfirm] = useState(null); // 'housekeeping' | 'maintenance'
+  const [pendingStatus, setPendingStatus] = useState(null); // status waiting for confirmation (occupied rooms)
+  const canSetStatus = useAuthStore(s => s.hasPermission('rooms:status'));
 
   const refresh = () => { qc.invalidateQueries(['rooms']); qc.invalidateQueries(['rooms-available']); };
+
+  // The badge sets the status (dirty / out of order) or lifts a block. Clean is Housekeeping's job.
+  const STATUS_LABEL = { dirty: 'dirty', out_of_order: 'out of order' };
+  const setStatus = useMutation({
+    mutationFn: (status) => roomApi.updateRoomStatus(room.id, { status }),
+    onSuccess: (_r, status) => { refresh(); toast.success(`Room ${room.number} set to ${STATUS_LABEL[status] || status}`); setPendingStatus(null); },
+    onError:   (e) => { refresh(); toast.error(e.response?.data?.message || 'Failed to change status'); setPendingStatus(null); },
+  });
+  const unblock = useMutation({
+    mutationFn: () => roomApi.unblockRoom(room.id),
+    onSuccess: () => { refresh(); toast.success(`Room ${room.number} unblocked`); },
+    onError:   (e) => toast.error(e.response?.data?.message || 'Failed to unblock'),
+  });
+  // a room with a checked-in guest: changing its status does not check the guest out, so ask first
+  const requestStatus = (status) => room.status === 'occupied' ? setPendingStatus(status) : setStatus.mutate(status);
 
   // Housekeeping: room -> dirty + a cleaning task on the Housekeeping page
   const sendToHousekeeping = useMutation({
@@ -98,7 +118,7 @@ function RoomCard({ room, onView, onEdit }) {
   const canAssign      = ['available', 'clean'].includes(room.status) && !room.is_blocked && !hasUpcoming;
   const canHousekeep   = room.status === 'dirty';          // clean, reserved and occupied rooms don't need it
   const canMaintenance = room.status !== 'maintenance';    // anything can break, even with a guest in
-  const busy           = sendToHousekeeping.isPending || sendToMaintenance.isPending;
+  const busy           = sendToHousekeeping.isPending || sendToMaintenance.isPending || setStatus.isPending || unblock.isPending;
   const upcoming = room.upcoming_reservation;
   const current  = room.current_reservation;
   const status   = statusInfo(room, !!upcoming && ['available', 'clean'].includes(room.status));
@@ -136,10 +156,16 @@ function RoomCard({ room, onView, onEdit }) {
         <p className="text-sm font-semibold truncate min-w-0" style={{ color: 'var(--text-base)' }}>
           Room {room.number}{room.room_types?.name ? ` · ${room.room_types.name}` : ''}
         </p>
-        <span className="badge text-xs whitespace-nowrap flex-shrink-0"
-          style={{ backgroundColor: tone.bg, color: tone.color }}>
-          {status.text}
-        </span>
+        {canSetStatus ? (
+          <ActionMenu variant="badge" label={status.text} disabled={busy} align="right"
+            style={{ backgroundColor: tone.bg, color: tone.color }}
+            items={roomStatusItems(room, { request: requestStatus, onUnblock: () => unblock.mutate() })} />
+        ) : (
+          <span className="badge text-xs whitespace-nowrap flex-shrink-0"
+            style={{ backgroundColor: tone.bg, color: tone.color }}>
+            {status.text}
+          </span>
+        )}
       </div>
 
       {/* Stats strip */}
@@ -162,7 +188,7 @@ function RoomCard({ room, onView, onEdit }) {
         <Row label="Notes">{notes}</Row>
       </div>
 
-      {/* Actions — these set room status, they are not page links */}
+      {/* Actions — the status itself is changed from the badge above */}
       <div className="card-actions px-3 pb-2.5 pt-2 flex-shrink-0"
         style={{ borderTop: '1px solid var(--border-soft)', display: 'flex', flexWrap: 'nowrap', gap: 6 }}>
         <button style={{ flex: '1 1 0' }} className="card-action-btn" disabled={!canAssign || busy}
@@ -186,6 +212,15 @@ function RoomCard({ room, onView, onEdit }) {
       </div>
 
       <div onClick={e => e.stopPropagation()}>
+        <ConfirmDialog
+          open={!!pendingStatus}
+          onClose={() => setPendingStatus(null)}
+          onConfirm={() => setStatus.mutate(pendingStatus)}
+          title={`Change Room ${room.number} while a guest is checked in?`}
+          message="This only changes the room's status. It does not check the guest out or move them."
+          confirmLabel={setStatus.isPending ? 'Working…' : 'Change status'}
+          danger
+        />
         <ConfirmDialog
           open={confirm === 'housekeeping'}
           onClose={() => setConfirm(null)}

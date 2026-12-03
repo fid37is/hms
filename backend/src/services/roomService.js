@@ -325,7 +325,18 @@ export const updateRoom = async (orgId, id, payload) => {
 };
 
 export const updateRoomStatus = async (orgId, id, status, notes = null) => {
-  await getRoomById(orgId, id);
+  const room = await getRoomById(orgId, id);
+
+  // Once a room is dirty, only Housekeeping can make it available & clean: the task is completed and
+  // inspected on the Housekeeping page, which sets the room available. A room coming back from
+  // maintenance / out of order is put back as dirty so it gets cleaned first.
+  if (['available', 'clean'].includes(status) && room.status !== status) {
+    if (room.status === ROOM_STATUS.DIRTY)
+      throw new AppError('A dirty room can only be marked clean by housekeeping. Complete and inspect its cleaning task on the Housekeeping page.', 409);
+    if ([ROOM_STATUS.MAINTENANCE, ROOM_STATUS.OUT_OF_ORDER].includes(room.status))
+      throw new AppError('Put the room back in service as dirty so housekeeping cleans it, or complete its maintenance work order.', 409);
+  }
+
   const payload = { status };
   if (notes) payload.notes = notes;
 

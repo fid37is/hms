@@ -17,7 +17,7 @@ const ITEM_H = 36;
 
 export default function ActionMenu({
   items = [], label = 'More', iconOnly = false, variant = 'secondary',
-  className = '', disabled = false, align = 'right', title,
+  className = '', style, disabled = false, align = 'right', title,
 }) {
   const [open, setOpen] = useState(false);
   const [pos,  setPos]  = useState({ top: 0, left: 0, up: false });
@@ -65,7 +65,11 @@ export default function ActionMenu({
 
   const triggerClass = iconOnly
     ? 'btn-ghost px-2 py-1'
-    : `${variant === 'ghost' ? 'btn-ghost' : 'btn-secondary'} text-sm whitespace-nowrap`;
+    : variant === 'badge'                     // a status badge that opens the menu
+      ? 'badge text-xs whitespace-nowrap flex-shrink-0'
+    : variant === 'card'                      // the small buttons on room / stat cards
+      ? 'card-action-btn'
+      : `${variant === 'ghost' ? 'btn-ghost' : 'btn-secondary'} text-sm whitespace-nowrap`;
 
   return (
     <>
@@ -75,9 +79,9 @@ export default function ActionMenu({
         aria-label={iconOnly ? (title || 'More actions') : undefined}
         title={title}
         className={`${triggerClass} ${className}`}
-        style={iconOnly ? { minHeight: 0, color: 'var(--text-muted)' } : undefined}
+        style={iconOnly ? { minHeight: 0, color: 'var(--text-muted)', ...style } : (variant === 'badge' ? { border: 'none', cursor: 'pointer', ...style } : style)}
         onClick={e => { e.stopPropagation(); setOpen(o => !o); }}>
-        {iconOnly ? <MoreHorizontal size={16} /> : <>{label} <ChevronDown size={14} /></>}
+        {iconOnly ? <MoreHorizontal size={16} /> : <>{label} <ChevronDown size={variant === 'badge' || variant === 'card' ? 11 : 14} /></>}
       </button>
 
       {open && createPortal(

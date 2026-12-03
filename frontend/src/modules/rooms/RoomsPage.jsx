@@ -77,6 +77,12 @@ export default function RoomsPage() {
     onError:   (e) => toast.error(e.response?.data?.message || 'Failed'),
   });
 
+  const unblock = useMutation({
+    mutationFn: (id) => roomApi.unblockRoom(id),
+    onSuccess: () => { qc.invalidateQueries(['rooms']); toast.success('Room unblocked'); },
+    onError:   (e) => toast.error(e.response?.data?.message || 'Failed'),
+  });
+
   const rooms    = roomsRes || [];
   const types    = typesRes || [];
   const viewRoom = viewRoomId ? rooms.find(r => r.id === viewRoomId) ?? null : null;
@@ -135,6 +141,8 @@ export default function RoomsPage() {
         room={viewRoom}
         onClose={() => setViewRoomId(null)}
         onEdit={(room) => { setViewRoomId(null); setEditRoom(room); setShowRoomForm(true); }}
+        onStatusChange={(id, status) => updateStatus.mutate({ id, status })}
+        onUnblock={(id) => unblock.mutate(id)}
       />
 
       </div>  {/* end space-y-4 */}

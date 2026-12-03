@@ -1,5 +1,8 @@
 import { useState } from 'react';
 import { ChevronLeft, ChevronRight, ImageOff, Pencil, Users, Layers, BedDouble, Ban } from 'lucide-react';
+import ActionMenu from '../../../components/shared/ActionMenu';
+import { useAuthStore } from '../../../store/authStore';
+import { roomStatusItems } from '../roomStatusItems';
 import { formatCurrency } from '../../../utils/format';
 import SlidePanel from '../../../components/shared/SlidePanel';
 
@@ -12,8 +15,14 @@ const STATUS_META = {
   out_of_order: { label: 'Out of Order', color: 'var(--s-gray-text)',   bg: 'var(--s-gray-bg)'   },
 };
 
-export default function RoomDetailModal({ room, onClose, onEdit }) {
+export default function RoomDetailModal({ room, onClose, onEdit, onStatusChange, onUnblock }) {
   const [photoIdx, setPhotoIdx] = useState(0);
+  const canSetStatus = useAuthStore(s => s.hasPermission('rooms:status'));
+
+  const changeStatus = (status) => {
+    if (room.status === 'occupied' && !window.confirm(`Room ${room.number} has a checked-in guest.\n\nThis only changes the room's status — it does not check the guest out.`)) return;
+    onStatusChange?.(room.id, status);
+  };
 
   const meta   = STATUS_META[room?.status] || STATUS_META.available;
   const photos = (room?.media || []).filter(m => m.type === 'image' || m.type === 'gif');
@@ -29,12 +38,18 @@ export default function RoomDetailModal({ room, onClose, onEdit }) {
 
         {/* Status + Edit */}
         <div className="flex items-center justify-between">
-          <span className="text-xs font-semibold px-2.5 py-1 rounded-full"
-            style={{ backgroundColor: meta.bg, color: meta.color }}>
-            {meta.label}
-          </span>
+          {canSetStatus && onStatusChange ? (
+            <ActionMenu variant="badge" label={meta.label} align="left"
+              style={{ backgroundColor: meta.bg, color: meta.color, padding: '4px 10px', fontWeight: 600 }}
+              items={roomStatusItems(room, { request: changeStatus, onUnblock: onUnblock ? () => onUnblock(room.id) : undefined })} />
+          ) : (
+            <span className="text-xs font-semibold px-2.5 py-1 rounded-full"
+              style={{ backgroundColor: meta.bg, color: meta.color }}>
+              {meta.label}
+            </span>
+          )}
           <button onClick={() => { onEdit(room); onClose(); }}
-            className="btn-secondary text-xs flex items-center gap-1.5">
+            className="btn-secondary text-sm whitespace-nowrap">
             <Pencil size={12} /> Edit Room
           </button>
         </div>
