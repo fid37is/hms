@@ -339,6 +339,11 @@ export const updateRoomStatus = async (orgId, id, status, notes = null) => {
 
   const payload = { status };
   if (notes) payload.notes = notes;
+  // Leaving out-of-order also lifts the block, otherwise the room stays unbookable
+  if (room.is_blocked && status !== ROOM_STATUS.OUT_OF_ORDER) {
+    payload.is_blocked = false;
+    payload.block_reason = null;
+  }
 
   const { data, error } = await supabase
     .from('rooms')
@@ -349,6 +354,21 @@ export const updateRoomStatus = async (orgId, id, status, notes = null) => {
     .single();
 
   if (error) throw new AppError('Failed to update room status.', 500);
+
+  // The Housekeeping page lists tasks, not room statuses: a room that turns dirty needs a cleaning task
+  if (status === ROOM_STATUS.DIRTY && room.status !== ROOM_STATUS.DIRTY) {
+    const { data: openTask } = await supabase
+      .from('housekeeping_tasks').select('id')
+      .eq('org_id', orgId).eq('room_id', id).in('status', ['pending', 'in_progress']).limit(1);
+    if (!openTask?.length) {
+      const { error: hkErr } = await supabase.from('housekeeping_tasks').insert({
+        org_id: orgId, room_id: id, task_type: 'deep_clean', priority: 'normal', status: 'pending',
+        assigned_to: null, assigned_by: null,
+        notes: ['out_of_order', 'maintenance'].includes(room.status) ? 'Clean after returning to service' : 'Room marked dirty',
+      });
+      if (hkErr) console.error('[rooms] could not create cleaning task:', hkErr.message);
+    }
+  }
   return data;
 };
 
