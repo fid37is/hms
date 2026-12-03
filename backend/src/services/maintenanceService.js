@@ -45,15 +45,20 @@ export const getWorkOrderById = async (orgId, id) => {
 export const createWorkOrder = async (orgId, payload, reportedBy) => {
   const { title, location, room_id, asset_id, category, description, priority, assigned_to, cost } = payload;
 
+  // maintenance_orders.location is NOT NULL: use the room when one is picked, otherwise a typed location
+  let resolvedLocation = String(location || '').trim();
   if (room_id) {
     const { data: room } = await supabase
-      .from('rooms').select('id').eq('org_id', orgId).eq('id', room_id).single();
+      .from('rooms').select('id, number').eq('org_id', orgId).eq('id', room_id).single();
     if (!room) throw new AppError('Room not found.', 404);
+    if (!resolvedLocation) resolvedLocation = `Room ${room.number}`;
   }
+  if (!resolvedLocation)
+    throw new AppError('Choose a room or enter a location for this work order.', 422);
 
   const { data, error } = await supabase
     .from('maintenance_orders')
-    .insert({ org_id: orgId, location: location || null, room_id: room_id || null,
+    .insert({ org_id: orgId, location: resolvedLocation, room_id: room_id || null,
               asset_id: asset_id || null, category: category || null, description: description || title,
               priority: priority || 'normal', status: 'open',
               reported_by: reportedBy, assigned_to: assigned_to || null, cost: cost || 0 })
