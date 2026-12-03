@@ -265,7 +265,7 @@ export const getOpenFolios = async (orgId, page = 1, limit = 25) => {
     .from('folios')
     .select(OPEN_FOLIO_SELECT, { count: 'exact' })
     .eq('org_id', orgId)
-    .eq('status', 'open')
+    .neq('status', 'voided')
     .gt('balance', 0)
     .order('created_at', { ascending: false })
     .range(from, from + limit - 1);
@@ -296,7 +296,7 @@ export const getOpenFolios = async (orgId, page = 1, limit = 25) => {
     const have = new Set(rows.map(f => f.id));
     const { data: sibs } = await supabase
       .from('folios').select(OPEN_FOLIO_SELECT)
-      .eq('org_id', orgId).eq('status', 'open').gt('balance', 0)
+      .eq('org_id', orgId).neq('status', 'voided').gt('balance', 0)
       .in('reservation_id', (resRows || []).map(r => r.id));
     rows = [...rows, ...(sibs || []).filter(f => !have.has(f.id))];
   }

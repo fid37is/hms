@@ -32,13 +32,13 @@ export const getDashboardStats = async (orgId) => {
     supabase.from('reservations').select('id', { count: 'exact', head: true })
       .eq('org_id', orgId).eq('status', 'checked_in'),
 
-    supabase.from('folios').select('balance').eq('org_id', orgId).eq('status', 'open'),
+    supabase.from('folios').select('balance').eq('org_id', orgId).neq('status', 'voided').gt('balance', 0),
 
     supabase.from('housekeeping_tasks').select('id', { count: 'exact', head: true })
       .eq('org_id', orgId).in('status', ['pending', 'in_progress']),
 
     supabase.from('payments').select('amount')
-      .eq('org_id', orgId).eq('status', 'completed').gte('created_at', monthStart),
+      .eq('org_id', orgId).eq('status', 'completed').gte('received_at', monthStart),
 
     supabase.from('reservations')
       .select('id, reservation_no, status, check_in_date, check_out_date, guests(full_name), rooms(number)')
@@ -55,8 +55,8 @@ export const getDashboardStats = async (orgId) => {
       .select('id, name, category, current_stock, reorder_level')
       .eq('org_id', orgId).eq('is_active', true).limit(20),
 
-    supabase.from('payments').select('amount, created_at')
-      .eq('org_id', orgId).eq('status', 'completed').gte('created_at', weekAgo.toISOString()),
+    supabase.from('payments').select('amount, received_at, created_at')
+      .eq('org_id', orgId).eq('status', 'completed').gte('received_at', weekAgo.toISOString()),
 
     supabase.from('maintenance_orders').select('id', { count: 'exact', head: true })
       .eq('org_id', orgId).in('status', ['open', 'in_progress']),
@@ -79,7 +79,7 @@ export const getDashboardStats = async (orgId) => {
   const revenueByDay = last7Days.map(date => ({
     date,
     amount: (weekPayments.data || [])
-      .filter(p => p.created_at.startsWith(date))
+      .filter(p => String(p.received_at || p.created_at).startsWith(date))
       .reduce((s, p) => s + (p.amount || 0), 0),
   }));
 
@@ -189,9 +189,9 @@ export const getRevenueReport = async (orgId, dateFrom, dateTo) => {
   const [paymentsRes, chargesRes] = await Promise.all([
     supabase
       .from('payments')
-      .select('amount, method, created_at')
+      .select('amount, method, created_at, received_at')
       .eq('org_id', orgId).eq('status', 'completed')
-      .gte('created_at', dateFrom).lte('created_at', dateTo23),
+      .gte('received_at', dateFrom).lte('received_at', dateTo23),
 
     supabase
       .from('folio_items')
@@ -395,7 +395,7 @@ export const getGroupSummary = async (orgIds) => {
 
       supabase.from('payments')
         .select('amount').eq('org_id', orgId)
-        .eq('status', 'completed').gte('created_at', monthStart),
+        .eq('status', 'completed').gte('received_at', monthStart),
 
       supabase.from('housekeeping_tasks')
         .select('id', { count: 'exact', head: true })
