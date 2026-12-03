@@ -82,6 +82,27 @@ export const getReservationGroup = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+export const getReservationGroupCandidates = async (req, res, next) => {
+  try {
+    const data = await reservationService.getGroupCandidates(req.orgId, req.params.id, req.query.search);
+    return sendSuccess(res, data, 'Stays that can be grouped retrieved.');
+  } catch (err) { next(err); }
+};
+
+export const createReservationGroup = async (req, res, next) => {
+  try {
+    const data = await reservationService.createGroup(req.orgId, req.params.id, req.body, req.user.sub);
+    return sendSuccess(res, data, 'Stays grouped.');
+  } catch (err) { next(err); }
+};
+
+export const removeReservationFromGroup = async (req, res, next) => {
+  try {
+    const data = await reservationService.removeFromGroup(req.orgId, req.params.id, req.user.sub);
+    return sendSuccess(res, data, 'Removed from the group.');
+  } catch (err) { next(err); }
+};
+
 export const payReservationGroup = async (req, res, next) => {
   try {
     const data = await reservationService.payGroup(req.orgId, req.params.id, req.body, req.user.sub);
@@ -142,11 +163,21 @@ export const checkOut = async (req, res, next) => {
 
 export const applyDiscount = async (req, res, next) => {
   try {
-    const { discount_type, discount_value, reason } = req.body;
+    const { discount_type, discount_value, discount_scope, reason } = req.body;
     const data = await reservationService.applyDiscount(
-      req.orgId, req.params.id, { discount_type, discount_value, reason }, req.user.sub
+      req.orgId, req.params.id, { discount_type, discount_value, discount_scope, reason }, req.user.sub
     );
     return sendSuccess(res, data, discount_type === 'none' ? 'Discount removed.' : 'Discount applied.');
+  } catch (err) { next(err); }
+};
+
+export const applyGoodwillDiscount = async (req, res, next) => {
+  try {
+    const { discount_type, discount_value, reason } = req.body;
+    const data = await reservationService.applyGoodwillDiscount(
+      req.orgId, req.params.id, { discount_type, discount_value, reason }, req.user.sub
+    );
+    return sendSuccess(res, data, 'Goodwill discount applied.');
   } catch (err) { next(err); }
 };
 

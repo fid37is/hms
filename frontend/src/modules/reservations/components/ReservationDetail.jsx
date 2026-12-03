@@ -1,8 +1,9 @@
 // src/modules/reservations/components/ReservationDetail.jsx
 import { useQuery } from '@tanstack/react-query';
-import { LogIn, LogOut, BedDouble, ArrowLeftRight, Percent, Tag, User, Calendar, CreditCard, FileText, Expand } from 'lucide-react';
+import { LogIn, LogOut, BedDouble, ArrowLeftRight, Percent, User, UserPlus, Users, Calendar, CreditCard, FileText } from 'lucide-react';
 import { printInvoice } from '../../../lib/api/folioApi';
 import GroupBilling from './GroupBilling';
+import ActionMenu from '../../../components/shared/ActionMenu';
 import * as resApi from '../../../lib/api/reservationApi';
 import StatusBadge from '../../../components/shared/StatusBadge';
 import { formatCurrency, formatDate, formatDateTime } from '../../../utils/format';
@@ -124,6 +125,12 @@ export default function ReservationDetail({ reservation: r, onAction }) {
               <InfoRow
                 label={`Discount${res.discount_type === 'percent' ? ` (${res.discount_value}%)` : ''}`}
                 value={`− ${formatCurrency(res.discount_amount)}`} />
+              {res.discount_type === 'fixed' && (
+                <InfoRow label="Discount type"
+                  value={res.discount_scope === 'per_night'
+                    ? `${formatCurrency(res.discount_value)} off each night`
+                    : 'Off the total bill'} />
+              )}
               <InfoRow label="Reason" value={res.discount_reason} />
             </>
           )}
@@ -175,45 +182,39 @@ export default function ReservationDetail({ reservation: r, onAction }) {
         </div>
       )}
 
-      {/* Action footer — contextual buttons based on status */}
-      {['confirmed','checked_in'].includes(res.status) && (
-        <div className="px-5 py-3 flex items-center gap-2 flex-shrink-0 flex-wrap"
+      {/* Action footer — main actions side by side, everything else in the More menu.
+          Without onAction (e.g. opened from a guest's profile) only the invoice is offered. */}
+      {['confirmed','checked_in'].includes(res.status) && (onAction || canInvoice) && (
+        <div className="px-5 py-3 flex items-center gap-2 flex-shrink-0"
           style={{ borderTop: '1px solid var(--border-soft)' }}>
-          {canDiscount && (
-            <button className="btn-ghost text-sm flex items-center gap-2 justify-center"
-              onClick={() => onAction('discount')}>
-              <Percent size={14} /> {res.discount_amount > 0 ? 'Edit Discount' : 'Discount'}
-            </button>
-          )}
-          <button className="btn-ghost text-sm flex items-center gap-2 justify-center"
-            onClick={() => onAction('changeroom')}>
-            <ArrowLeftRight size={14} /> {res.rooms?.number ? 'Change Room' : 'Assign Room'}
-          </button>
-          <button className="btn-ghost text-sm flex items-center gap-2 justify-center"
-            onClick={() => onAction('addroom')}>
-            <BedDouble size={14} /> Add Room
-          </button>
-          {isOpenStay && (
-            <button className="btn-ghost text-sm flex items-center gap-2 justify-center"
-              onClick={() => onAction('setcheckout')}>
-              <Calendar size={14} /> Set Check-out
-            </button>
-          )}
-          {res.status === 'confirmed' && (
-            <button className="btn-primary text-sm flex items-center gap-2 flex-1 justify-center"
-              onClick={() => onAction('checkin')}>
-              <LogIn size={14} /> Check In
-            </button>
+          {onAction && (
+            <ActionMenu label="More" className="flex-1" items={[
+              { label: res.discount_amount > 0 ? 'Edit Discount' : 'Discount', icon: Percent, hidden: !canDiscount,
+                onClick: () => onAction('discount') },
+              { label: res.rooms?.number ? 'Change Room' : 'Assign Room', icon: ArrowLeftRight, onClick: () => onAction('changeroom') },
+              { label: 'Set Check-out', icon: Calendar, hidden: !isOpenStay, onClick: () => onAction('setcheckout') },
+              { label: 'Add Room (same guest)', icon: BedDouble, divider: true, onClick: () => onAction('addroom') },
+              { label: "Add Another Guest's Room", icon: UserPlus, onClick: () => onAction('addguest') },
+              { label: res.group_id ? 'Add Stays to Group' : 'Group with Other Stays', icon: Users, onClick: () => onAction('group') },
+              { label: 'Invoice (this room only)', icon: FileText, divider: true,
+                hidden: !(canInvoice && res.group_id && !res.pay_separately),
+                onClick: () => printInvoice({ reservationId: res.id, scope: 'room' }) },
+            ]} />
           )}
           {canInvoice && res.status === 'checked_in' && (
-            <button className="btn-ghost text-sm flex items-center gap-2 justify-center"
+            <button className="btn-secondary text-sm flex-1 whitespace-nowrap"
+              title={res.group_id && !res.pay_separately ? 'One invoice for every stay on the group bill' : undefined}
               onClick={() => printInvoice({ reservationId: res.id })}>
               <FileText size={14} /> Invoice
             </button>
           )}
-          {res.status === 'checked_in' && (
-            <button className="btn-secondary text-sm flex items-center gap-2 flex-1 justify-center"
-              onClick={() => onAction('checkout')}>
+          {onAction && res.status === 'confirmed' && (
+            <button className="btn-primary text-sm flex-1 whitespace-nowrap" onClick={() => onAction('checkin')}>
+              <LogIn size={14} /> Check In
+            </button>
+          )}
+          {onAction && res.status === 'checked_in' && (
+            <button className="btn-primary text-sm flex-1 whitespace-nowrap" onClick={() => onAction('checkout')}>
               <LogOut size={14} /> Check Out
             </button>
           )}

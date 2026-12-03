@@ -11,12 +11,16 @@ export const openShift             = (d)    => api.post('/folio/shift/open', d);
 export const closeShift            = (d)    => api.post('/folio/shift/close', d);
 export const getOpenFolios      = (params) => api.get('/folio/open', { params });
 // Opens the invoice PDF in a new tab so it can be printed or saved and sent on.
-// Works for settled and unsettled bills. Pass { folioId } or { reservationId }.
-export const printInvoice = async ({ folioId, reservationId }) => {
-  const url = folioId ? `/folio/${folioId}/invoice` : `/folio/reservation/${reservationId}/invoice`;
+// Works for settled and unsettled bills. Pass { folioId }, { reservationId } or { guestId }.
+//   • a stay on a group bill prints the whole group's invoice; pass scope: 'room' for just that room
+//   • { guestId } prints one invoice for everything billed to that guest
+export const printInvoice = async ({ folioId, reservationId, guestId, scope }) => {
+  const url = guestId     ? `/folio/guest/${guestId}/invoice`
+            : folioId     ? `/folio/${folioId}/invoice`
+            :               `/folio/reservation/${reservationId}/invoice`;
   const win = window.open('', '_blank'); // open synchronously so the popup isn't blocked
   try {
-    const res = await api.get(url, { responseType: 'blob' });
+    const res = await api.get(url, { responseType: 'blob', params: scope ? { scope } : undefined });
     const blobUrl = URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
     if (win) win.location.href = blobUrl;
     else { const a = document.createElement('a'); a.href = blobUrl; a.download = 'invoice.pdf'; a.click(); }

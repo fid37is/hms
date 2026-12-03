@@ -10,10 +10,12 @@ import {
   backdatedReservationSchema,
   ownerUseSchema,
   groupPaymentSchema,
+  createGroupSchema,
   updateReservationSchema,
   cancelReservationSchema,
   assignRoomSchema,
   applyDiscountSchema,
+  goodwillDiscountSchema,
 } from '../validators/reservationValidator.js';
 import {
   getAllReservations,
@@ -22,6 +24,9 @@ import {
   createBackdatedReservation,
   createOwnerUse,
   getReservationGroup,
+  getReservationGroupCandidates,
+  createReservationGroup,
+  removeReservationFromGroup,
   payReservationGroup,
   updateReservation,
   checkIn,
@@ -29,6 +34,7 @@ import {
   cancelReservation,
   assignRoom,
   applyDiscount,
+  applyGoodwillDiscount,
   getTodayArrivals,
   getTodayDepartures,
   extendStay,
@@ -62,6 +68,28 @@ router.get('/departures/today',
 router.get('/:id/group',
   requirePermission(PERMISSIONS.RESERVATIONS.READ),
   getReservationGroup
+);
+
+// GET  /api/v1/reservations/:id/group-candidates?search=
+// Stays that can be grouped with this one (not already in a group), same guest first.
+router.get('/:id/group-candidates',
+  requirePermission(PERMISSIONS.RESERVATIONS.READ),
+  getReservationGroupCandidates
+);
+
+// POST /api/v1/reservations/:id/group
+// Tie existing stays together under one person in charge (host pays for all / introducer's guests pay their own).
+router.post('/:id/group',
+  requirePermission(PERMISSIONS.RESERVATIONS.UPDATE),
+  validate(createGroupSchema),
+  createReservationGroup
+);
+
+// DELETE /api/v1/reservations/:id/group
+// Take this stay out of its group.
+router.delete('/:id/group',
+  requirePermission(PERMISSIONS.RESERVATIONS.UPDATE),
+  removeReservationFromGroup
 );
 
 // POST /api/v1/reservations/:id/group-payment
@@ -122,6 +150,14 @@ router.patch('/:id/discount',
   requirePermission(PERMISSIONS.BILLING.DISCOUNT),
   validate(applyDiscountSchema),
   applyDiscount
+);
+
+// PATCH /api/v1/reservations/:id/goodwill-discount
+// One-off discount off the balance due for an in-house guest (e.g. at check-out). Needs billing:discount.
+router.patch('/:id/goodwill-discount',
+  requirePermission(PERMISSIONS.BILLING.DISCOUNT),
+  validate(goodwillDiscountSchema),
+  applyGoodwillDiscount
 );
 
 // PATCH /api/v1/reservations/:id/check-in

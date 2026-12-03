@@ -113,6 +113,7 @@ export const getGuestStayHistory = async (orgId, guestId, page = 1, limit = 10) 
     .from('reservations')
     .select(`id, reservation_no, check_in_date, check_out_date, actual_check_in, actual_check_out,
       status, rate_per_night, total_amount, booking_source, special_requests, adults, children,
+      group_id, pay_separately,
       rooms ( id, number, room_types ( name ) ),
       room_types ( name )`, { count: 'exact' })
     .eq('org_id', orgId).eq('guest_id', guestId)
@@ -120,7 +121,25 @@ export const getGuestStayHistory = async (orgId, guestId, page = 1, limit = 10) 
     .range(from, from + limit - 1);
 
   if (error) throw new AppError('Failed to fetch stay history.', 500);
-  return { data, total: count };
+
+  // What each stay has actually been billed (an open stay's reservation total is 0 until check-out)
+  const ids = (data || []).map(r => r.id);
+  const { data: folios } = ids.length
+    ? await supabase.from('folios').select('id, reservation_id, status, total_charges, total_payments, balance')
+        .eq('org_id', orgId).in('reservation_id', ids).neq('status', 'voided')
+    : { data: [] };
+  const byRes = Object.fromEntries((folios || []).map(f => [f.reservation_id, f]));
+
+  return {
+    data: (data || []).map(r => ({
+      ...r,
+      folio: byRes[r.id]
+        ? { id: byRes[r.id].id, status: byRes[r.id].status, total_charges: byRes[r.id].total_charges,
+            total_payments: byRes[r.id].total_payments, balance: byRes[r.id].balance }
+        : null,
+    })),
+    total: count,
+  };
 };
 
 export const updateLoyaltyPoints = async (orgId, guestId, points, operation = 'add') => {

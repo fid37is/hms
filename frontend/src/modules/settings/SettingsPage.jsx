@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import HotelConfig    from './components/HotelConfig';
+import HotelDetailsCard from '../../components/shared/HotelDetailsCard';
 import BillingPanel   from './components/BillingPanel';
 import UserManagement from './components/UserManagement';
 import RoleManager    from './components/RoleManager';
@@ -74,7 +75,12 @@ export default function SettingsPage() {
 
         {/* Content */}
         <div className="flex-1 min-w-0">
-          {tab === 'hotel'   && <HotelConfig />}
+          {tab === 'hotel'   && (
+            <div className="space-y-4">
+              <HotelDetailsCard />
+              <HotelConfig />
+            </div>
+          )}
           {tab === 'website' && <WebsitePanel />}
           {tab === 'users'   && <UserManagement />}
           {tab === 'roles'   && <RoleManager />}

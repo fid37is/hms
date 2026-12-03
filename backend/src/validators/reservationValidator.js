@@ -6,6 +6,11 @@ export const createReservationSchema = Joi.object({
   guest_id:         Joi.string().uuid().required(),
   // Add this room to the booking group of an existing reservation (same guest)
   group_with:       Joi.string().uuid().optional().allow(null, ''),
+  // When the stay is for a different guest than group_with's: which kind of group this is
+  // ('host' = charged to the host's account, 'introducer' = each guest pays their own bill) and
+  // whether this guest pays their own bill (default depends on the group's kind)
+  group_kind:       Joi.string().valid('host', 'introducer').optional(),
+  pay_separately:   Joi.boolean().optional(),
   room_id:          Joi.string().uuid().optional().allow(null),
   room_type_id:     Joi.string().uuid().optional().allow(null),
   check_in_date:    Joi.date().iso().required(),
@@ -20,6 +25,7 @@ export const createReservationSchema = Joi.object({
   rate_plan_id:     Joi.string().uuid().optional().allow(null),
   discount_type:    Joi.string().valid('percent', 'fixed').optional().allow(null, ''),
   discount_value:   Joi.number().min(0).optional().allow(null, ''),
+  discount_scope:   Joi.string().valid('per_night', 'total').optional().allow(null, ''),
   discount_reason:  Joi.string().trim().max(300).optional().allow('', null),
   // 'online' is excluded: staff-created reservations can't claim the website channel.
   // The public booking flow sets it itself and does not go through this schema.
@@ -66,7 +72,15 @@ export const assignRoomSchema = Joi.object({
 export const applyDiscountSchema = Joi.object({
   discount_type:  Joi.string().valid('none', 'percent', 'fixed').required(),
   discount_value: Joi.number().min(0).when('discount_type', { is: 'none', then: Joi.optional(), otherwise: Joi.required() }),
+  discount_scope: Joi.string().valid('per_night', 'total').optional().allow(null, ''),
   reason:         Joi.string().trim().max(300).optional().allow('', null),
+});
+
+// One-off goodwill discount off the balance due, given to an in-house guest (usually at check-out)
+export const goodwillDiscountSchema = Joi.object({
+  discount_type:  Joi.string().valid('percent', 'fixed').required(),
+  discount_value: Joi.number().min(0).required(),
+  reason:         Joi.string().trim().min(1).max(300).required(),
 });
 
 // Back-dated entry (migrating an existing hotel): a stay whose check-in is in the past.
@@ -85,6 +99,13 @@ export const ownerUseSchema = Joi.object({
   adults:         Joi.number().integer().min(1).default(1),
   children:       Joi.number().integer().min(0).default(0),
   notes:          Joi.string().trim().max(500).optional().allow('', null),
+});
+
+// Group stays that already exist: the others to join with this one, and how the group is run
+export const createGroupSchema = Joi.object({
+  kind:           Joi.string().valid('host', 'introducer').default('host'),
+  payer_guest_id: Joi.string().uuid().optional().allow(null, ''),
+  with:           Joi.array().items(Joi.string().uuid()).min(1).max(50).required(),
 });
 
 // One payment for every room in a group (shared out across the rooms' folios)

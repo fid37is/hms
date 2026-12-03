@@ -27,6 +27,7 @@ import {
   downloadReceipt,
   downloadInvoice,
   downloadInvoiceByReservation,
+  downloadInvoiceByGuest,
 } from '../controllers/folioController.js';
 
 const router = Router();
@@ -45,6 +46,12 @@ router.get('/reservation/:reservationId',
 router.get('/reservation/:reservationId/invoice',
   requirePermission(PERMISSIONS.BILLING.READ),
   downloadInvoiceByReservation
+);
+
+// GET  /api/v1/folio/guest/:guestId/invoice — one invoice for everything billed to a guest
+router.get('/guest/:guestId/invoice',
+  requirePermission(PERMISSIONS.BILLING.READ),
+  downloadInvoiceByGuest
 );
 
 // GET  /api/v1/folio/:id

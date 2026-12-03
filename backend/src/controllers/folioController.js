@@ -3,7 +3,7 @@
 import * as folioService from '../services/folioService.js';
 import { sendSuccess, sendCreated } from '../utils/response.js';
 import { getConfig } from '../services/configService.js';
-import { generateFolioReceipt, generateFolioInvoice } from '../utils/generatePDF.js';
+import { generateFolioReceipt, generateFolioInvoice, generateGroupInvoice } from '../utils/generatePDF.js';
 
 export const getFolioByReservation = async (req, res, next) => {
   try {
@@ -95,26 +95,41 @@ export const downloadReceipt = async (req, res, next) => {
 };
 
 // Streams the invoice PDF (paid or unpaid). ?download=1 forces a download; default opens inline so it can be printed.
-const sendInvoice = async (req, res, folio) => {
-  const config = await getConfig(req.orgId);
-  const doc = generateFolioInvoice(folio, config);
-  const filename = `invoice-${folio.folio_no || folio.id}.pdf`;
+// A stay on a group bill gets the whole group's invoice (?scope=room for just that room); a guest gets one
+// invoice for everything billed to them.
+const sendInvoice = async (req, res, bundle) => {
+  const config   = await getConfig(req.orgId);
+  const combined = bundle.folios.length > 1;
+  const doc  = combined ? generateGroupInvoice(bundle, config) : generateFolioInvoice(bundle.folios[0], config);
+  const slug = String(bundle.payer?.full_name || 'group').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const filename = combined
+    ? `invoice-${slug || 'group'}.pdf`
+    : `invoice-${bundle.folios[0].folio_no || bundle.folios[0].id}.pdf`;
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `${req.query.download ? 'attachment' : 'inline'}; filename="${filename}"`);
   doc.pipe(res);
   doc.end();
 };
 
+const invoiceScope = (req) => (req.query.scope === 'room' ? 'room' : 'auto');
+
 export const downloadInvoice = async (req, res, next) => {
   try {
-    const folio = await folioService.getFolioById(req.orgId, req.params.id);
-    await sendInvoice(req, res, folio);
+    const bundle = await folioService.getInvoiceBundle(req.orgId, { folioId: req.params.id, scope: invoiceScope(req) });
+    await sendInvoice(req, res, bundle);
   } catch (err) { next(err); }
 };
 
 export const downloadInvoiceByReservation = async (req, res, next) => {
   try {
-    const folio = await folioService.getFolioByReservation(req.orgId, req.params.reservationId);
-    await sendInvoice(req, res, folio);
+    const bundle = await folioService.getInvoiceBundle(req.orgId, { reservationId: req.params.reservationId, scope: invoiceScope(req) });
+    await sendInvoice(req, res, bundle);
+  } catch (err) { next(err); }
+};
+
+export const downloadInvoiceByGuest = async (req, res, next) => {
+  try {
+    const bundle = await folioService.getInvoiceBundle(req.orgId, { guestId: req.params.guestId });
+    await sendInvoice(req, res, bundle);
   } catch (err) { next(err); }
 };

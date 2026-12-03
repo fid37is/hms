@@ -1,3 +1,5 @@
+import { formatCurrency } from './format';
+
 // Rate-plan + discount helpers shared by every booking form.
 // Money is integer kobo everywhere (₦1 = 100 kobo), matching the backend.
 
@@ -11,21 +13,43 @@ export const calcDiscount = (gross, type, value) => {
   return 0;
 };
 
-/** Empty discount form state. `value` is % for percent, ₦ (not kobo) for fixed. */
-export const NO_DISCOUNT = { type: '', value: '', reason: '' };
+/**
+ * Empty discount form state. `value` is % for percent, ₦ (not kobo) for fixed.
+ * `scope` (fixed amounts only): 'per_night' = comes off every night, 'total' = one amount off the whole bill.
+ */
+export const NO_DISCOUNT = { type: '', value: '', reason: '', scope: 'per_night' };
 
 /** Kobo value the API expects, from the form's display value. */
 export const discountValueKobo = (d) =>
   d.type === 'fixed' ? Math.round((Number(d.value) || 0) * 100) : Number(d.value) || 0;
 
-/** Discount (kobo) for a gross amount, from form state. */
-export const discountFromForm = (gross, d) =>
-  calcDiscount(gross, d?.type, discountValueKobo(d || NO_DISCOUNT));
+/**
+ * Discount (kobo) for a gross amount, from form state.
+ *   nights  number of nights in `gross`. Needed for a per-night fixed discount; for an open stay pass the
+ *           nightly rate as `gross` and leave `nights` out to get the per-night discount.
+ */
+export const discountFromForm = (gross, d, nights = 1) => {
+  const f    = d || NO_DISCOUNT;
+  const kobo = discountValueKobo(f);
+  if (f.type === 'fixed' && f.scope === 'per_night') {
+    const g = Number(gross) || 0;
+    const n = Math.max(1, Number(nights) || 1);
+    if (g <= 0 || kobo <= 0) return 0;
+    return Math.min(g, Math.min(kobo, g / n) * n);   // never more than the rate off any night
+  }
+  return calcDiscount(gross, f.type, kobo);
+};
+
+/** Small suffix explaining a per-night discount, e.g. " (₦10,000/night × 2)". Empty otherwise. */
+export const discountNote = (d, nights) =>
+  d?.type === 'fixed' && d?.scope === 'per_night' && nights > 0
+    ? ` (${formatCurrency(discountValueKobo(d))}/night × ${nights})`
+    : '';
 
 /** Fields to spread into a create-reservation payload (empty when no discount). */
 export const discountPayload = (d) =>
   d?.type && Number(d.value) > 0
-    ? { discount_type: d.type, discount_value: discountValueKobo(d), discount_reason: (d.reason || '').trim() }
+    ? { discount_type: d.type, discount_value: discountValueKobo(d), discount_scope: d.scope || 'per_night', discount_reason: (d.reason || '').trim() }
     : {};
 
 /** Rebuild form state from a stored reservation. */
@@ -35,6 +59,8 @@ export const discountFormFromReservation = (res) =>
         type:   res.discount_type,
         value:  String(res.discount_type === 'fixed' ? (res.discount_value || 0) / 100 : res.discount_value ?? ''),
         reason: res.discount_reason || '',
+        // Older discounts have no scope: open stays were per night, fixed-date stays were off the total
+        scope:  res.discount_scope || (res.open_stay || !res.check_out_date ? 'per_night' : 'total'),
       }
     : { ...NO_DISCOUNT };
 
