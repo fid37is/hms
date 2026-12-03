@@ -163,6 +163,27 @@
         : (typeof payload.pay_separately === 'boolean' ? payload.pay_separately : kind === 'introducer');
     }
 
+    // Auto-group: the same guest booking more rooms for the same check-in date is one party
+    // (e.g. a host who brings 4 guests on one day and books 4 rooms under their own name).
+    // They share one group, so billing and the invoice are combined. A booking on another
+    // day starts a new group. Send auto_group:false to opt out.
+    if (!payload.group_with && payload.auto_group !== false && guest_id && check_in_date) {
+      const { data: sameDay } = await supabase
+        .from('reservations').select('id, guest_id, group_id, status')
+        .eq('org_id', orgId).eq('guest_id', guest_id).eq('check_in_date', toYmd(check_in_date))
+        .in('status', [RESERVATION_STATUS.CONFIRMED, RESERVATION_STATUS.CHECKED_IN, RESERVATION_STATUS.CHECKED_OUT])
+        .order('created_at', { ascending: true });
+      const first = (sameDay || []).find(r => r.group_id) || (sameDay || [])[0];
+      if (first) {
+        groupSource = first;
+        groupId     = first.group_id || randomUUID();
+        const existing = first.group_id ? await loadGroupRow(orgId, first.group_id) : null;
+        const payer    = existing ? existing.payer_guest_id : guest_id;
+        if (!existing) newGroupRow = { id: groupId, org_id: orgId, kind: 'host', payer_guest_id: payer, created_by: createdBy || null };
+        paySeparately = guest_id === payer ? false : !!existing && existing.kind === 'introducer';
+      }
+    }
+
     let resolvedRoomTypeId = payload.room_type_id || null;
 
     if (room_id) {
@@ -507,6 +528,16 @@
     };
   };
 
+  // total_visits was never incremented anywhere: count one visit per completed stay.
+  const bumpGuestVisits = async (orgId, guestId) => {
+    if (!guestId) return;
+    const { data: g } = await supabase.from('guests').select('total_visits')
+      .eq('org_id', orgId).eq('id', guestId).maybeSingle();
+    if (!g) return;
+    await supabase.from('guests').update({ total_visits: (g.total_visits || 0) + 1 })
+      .eq('org_id', orgId).eq('id', guestId);
+  };
+
   export const checkOut = async (orgId, id, checkedOutBy) => {
     const reservation = await getReservationById(orgId, id);
 
@@ -557,6 +588,8 @@
       await supabase.from('folios')
         .update({ status: 'closed', closed_at: new Date().toISOString(), closed_by: checkedOutBy })
         .eq('org_id', orgId).eq('id', folio.id);
+
+    await bumpGuestVisits(orgId, reservation.guest_id);
 
     auditUpdate(orgId, checkedOutBy, 'reservations', id, { status: 'checked_in' }, { status: 'checked_out', ...(balanceDue > 0 ? { unsettled_balance: balanceDue } : {}) });
     return {
@@ -751,7 +784,7 @@
       const { data: folio, error: folioErr } = await supabase
         .from('folios')
         .insert({ org_id: orgId, reservation_id: created.id, guest_id: created.guest_id,
-                  status: 'closed', closed_at: outAt, closed_by: userId })
+                  status: 'open' })   // recalcFolioTotals (below) closes it only if fully paid
         .select().single();
       if (folioErr) throw new AppError('Failed to create folio for historical stay.', 500);
 
@@ -768,10 +801,10 @@
       if (paid > 0) {
         await supabase.from('payments').insert({
           org_id: orgId, folio_id: folio.id, amount: paid, method: payment_method,
-          status: 'completed', notes: 'Back-dated entry', received_by: userId, received_at: outAt,
+          status: 'completed', notes: 'Back-dated entry', received_by: userId,
+          received_at: outAt, created_at: outAt,   // dated to the stay so reports/dashboard count it on the right day
         });
       }
-      await recalcFolioTotals(orgId, folio.id);
 
       const { data, error } = await supabase
         .from('reservations')
@@ -786,6 +819,13 @@
         })
         .eq('org_id', orgId).eq('id', created.id).select().single();
       if (error) throw new AppError('Failed to record historical stay.', 500);
+
+      // Now that the stay is checked out: totals, and the folio closes only if nothing is owed
+      const totals = await recalcFolioTotals(orgId, folio.id);
+      if (totals.balance <= 0)
+        await supabase.from('folios').update({ closed_at: outAt, closed_by: userId })
+          .eq('org_id', orgId).eq('id', folio.id);
+      await bumpGuestVisits(orgId, created.guest_id);
 
       auditUpdate(orgId, userId, 'reservations', created.id, null, { backdated: true, check_in_date, check_out_date, paid });
       return { ...data, folio_id: folio.id, backdated: 'completed' };
@@ -1003,11 +1043,27 @@
     return data;
   };
 
-  export const markPaymentReceived = async (orgId, id, { payment_status = 'paid', payment_ref } = {}) => {
+  export const markPaymentReceived = async (orgId, id, { payment_status = 'paid', payment_ref } = {}, receivedBy = null) => {
     const reservation = await getReservationById(orgId, id);
 
     if (!['pending', 'pending_transfer'].includes(reservation.payment_status))
       throw new AppError('Payment is already marked as received or refunded.', 409);
+
+    // "Paid" must be backed by money on the folio, otherwise revenue and billing never see it.
+    if (payment_status === 'paid') {
+      const { data: folio } = await supabase.from('folios').select('id, balance')
+        .eq('org_id', orgId).eq('reservation_id', id).neq('status', 'voided').maybeSingle();
+      if (folio && folio.balance > 0) {
+        const methods = ['cash', 'card', 'bank_transfer', 'mobile_money', 'other'];
+        const method  = methods.includes(reservation.payment_method) ? reservation.payment_method : 'cash';
+        const { error: payErr } = await supabase.from('payments').insert({
+          org_id: orgId, folio_id: folio.id, amount: folio.balance, method, status: 'completed',
+          gateway_ref: payment_ref || null, notes: 'Marked as paid', received_by: receivedBy,
+        });
+        if (payErr) throw new AppError('Failed to record the payment.', 500);
+        await recalcFolioTotals(orgId, folio.id);
+      }
+    }
 
     const update = { payment_status };
     if (payment_ref) update.payment_ref = payment_ref;

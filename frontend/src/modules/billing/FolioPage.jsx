@@ -56,7 +56,7 @@ export default function FolioPage() {
   const onGroupBill = !!folio.reservation?.group_id && !folio.reservation?.pay_separately;
 
   return (
-    <div className="space-y-5 max-w-4xl">
+    <div className="space-y-5">                    {/* full width, matches the other pages */}
       <div className="flex items-center gap-3">
         <button onClick={() => navigate(-1)} className="btn-ghost gap-1.5"
           style={{ color: 'var(--text-muted)' }}>
