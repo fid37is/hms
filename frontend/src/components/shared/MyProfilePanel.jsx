@@ -7,6 +7,7 @@ import { User, Mail, Briefcase, Shield, Clock, KeyRound, Save, Camera, Phone } f
 import toast from 'react-hot-toast';
 import SlidePanel from './SlidePanel';
 import ChangePasswordModal from './ChangePasswordModal';
+import HotelDetailsCard from './HotelDetailsCard';
 import * as authApi from '../../lib/api/authApi';
 import { useAuthStore } from '../../store/authStore';
 
@@ -120,6 +121,8 @@ export default function MyProfilePanel({ open, onClose }) {
                     </div>
                   ))}
                 </div>
+
+                <HotelDetailsCard title="My Hotel" className="mt-2" />
 
                 <div className="flex gap-2 pt-2">
                   <button
