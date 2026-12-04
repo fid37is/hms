@@ -72,7 +72,8 @@ export const getOpenFolios = async (req, res, next) => {
   try {
     const page  = parseInt(req.query.page)  || 1;
     const limit = parseInt(req.query.limit) || 25;
-    const data = await folioService.getOpenFolios(req.orgId, page, limit);
+    const { view, from, to, search } = req.query;
+    const data = await folioService.getOpenFolios(req.orgId, page, limit, { view, from, to, search });
     res.json({ success: true, data });
   } catch (err) { next(err); }
 };

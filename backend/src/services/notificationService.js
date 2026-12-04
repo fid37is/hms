@@ -113,6 +113,16 @@ export const deleteNotification = async (orgId, userId, notificationId) => {
   if (error) throw error;
 };
 
+// ── Delete every notification the user can see ───────────────────────────────
+export const clearAll = async (orgId, userId) => {
+  const { error } = await supabase
+    .from('notifications')
+    .delete()
+    .eq('org_id', orgId)
+    .or(`user_id.eq.${userId},user_id.is.null`);
+  if (error) throw error;
+};
+
 // ── Delete all read notifications ─────────────────────────────────────────────
 export const clearRead = async (orgId, userId) => {
   const { error } = await supabase

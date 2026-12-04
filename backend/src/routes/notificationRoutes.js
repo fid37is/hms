@@ -12,5 +12,7 @@ router.get ('/',            ctrl.getNotifications);
 router.get ('/unread-count',ctrl.getUnreadCount);
 router.patch('/:id/read',   ctrl.markRead);
 router.patch('/read-all',   ctrl.markAllRead);
+router.delete('/',          ctrl.clearAll);
+router.delete('/:id',       ctrl.remove);
 
 export default router;

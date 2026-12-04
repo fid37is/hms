@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import {
-  CreditCard, Plus, CheckCircle2, Search, FileText, Eye, Users,
+  CreditCard, Plus, CheckCircle2, Search, FileText, Eye, Users, History,
 } from 'lucide-react';
 import * as folioApi from '../../lib/api/folioApi';
 import * as resApi   from '../../lib/api/reservationApi';
@@ -20,11 +20,20 @@ import SubscriptionPaywall from '../../components/shared/SubscriptionPaywall';
 
 const sum = (rows, key) => rows.reduce((s, f) => s + (f[key] || 0), 0);
 
+const VIEWS = [
+  { value: 'outstanding', label: 'Outstanding' },
+  { value: 'settled',     label: 'Paid'        },
+  { value: 'all',         label: 'All'         },
+];
+
+const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const daysAgo = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return ymd(d); };
+
 // Open bills, grouped the way they are billed:
 //   • stays on a booking group's bill     → one block per group (pay once, one invoice)
 //   • one guest with several loose stays  → one block, with an offer to combine them into one account
 //   • everything else                     → a plain row (that includes guests who pay their own bill)
-function buildBlocks(folios, groups) {
+function buildBlocks(folios, groups, combineLoose = true) {
   const blocks = [];
   const byGroup = new Map();
   const byGuest = new Map();
@@ -38,7 +47,7 @@ function buildBlocks(folios, groups) {
         byGroup.set(r.group_id, b); blocks.push(b);
       }
       byGroup.get(r.group_id).folios.push(f);
-    } else if (r?.guests?.id && !r.group_id) {
+    } else if (combineLoose && r?.guests?.id && !r.group_id) {
       if (!byGuest.has(r.guests.id)) byGuest.set(r.guests.id, []);
       byGuest.get(r.guests.id).push(f);
       blocks.push({ type: 'guest-slot', guestId: r.guests.id, folio: f });
@@ -67,13 +76,33 @@ export default function BillingPage() {
   const qc = useQueryClient();
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [view, setView] = useState('outstanding');   // outstanding | settled | all
+  const [from, setFrom] = useState('');              // check-out window, paid / all views only
+  const [to, setTo]     = useState('');
   const [payFolio, setPayFolio] = useState(null);      // folio to record payment on
   const [payGroup, setPayGroup] = useState(null);      // group block to record one payment for
   const [chargeFolio, setChargeFolio] = useState(null);
 
+  useEffect(() => {
+    const id = setTimeout(() => { setDebouncedSearch(search.trim()); setPage(1); }, 350);
+    return () => clearTimeout(id);
+  }, [search]);
+
+  const changeView = (v) => {
+    setView(v); setPage(1);
+    // history opens on the last 30 days; the person can widen it or clear it
+    if (v !== 'outstanding' && !from && !to) setFrom(daysAgo(30));
+  };
+
   const { data, isLoading } = useQuery({
-    queryKey: ['open-folios', page],
-    queryFn: () => folioApi.getOpenFolios({ page, limit: 25 }).then(r => r.data.data),
+    queryKey: ['open-folios', view, from, to, debouncedSearch, page],
+    queryFn: () => folioApi.getOpenFolios({
+      page, limit: 25, view,
+      ...(view !== 'outstanding' && from ? { from } : {}),
+      ...(view !== 'outstanding' && to   ? { to }   : {}),
+      ...(debouncedSearch ? { search: debouncedSearch } : {}),
+    }).then(r => r.data.data),
     keepPreviousData: true,
   });
 
@@ -94,23 +123,9 @@ export default function BillingPage() {
   if (isLocked) return <SubscriptionPaywall />;
 
   const groups = data?.groups || {};
-  const folios = (data?.data || []).filter(f => {
-    if (!search) return true;
-    const s = search.toLowerCase();
-    const r = f.reservations;
-    const g = r?.guests;
-    const payer = r?.group_id ? groups[r.group_id]?.payer?.full_name : '';
-    return (
-      g?.full_name?.toLowerCase().includes(s) ||
-      payer?.toLowerCase().includes(s) ||
-      r?.reservation_no?.toLowerCase().includes(s) ||
-      r?.rooms?.number?.toString().includes(s) ||
-      f.folio_no?.toLowerCase().includes(s)
-    );
-  });
-
-  const blocks = buildBlocks(folios, groups);
-  const totalBalance = folios.reduce((sum, f) => sum + (f.balance || 0), 0);
+  const folios = data?.data || [];
+  const summary = data?.summary || { count: 0, charges: 0, payments: 0, balance: 0 };
+  const blocks = buildBlocks(folios, groups, view === 'outstanding');
   const total = data?.total || 0;
 
   const confirmCombine = (block) => {
@@ -159,11 +174,16 @@ export default function BillingPage() {
         </td>
         <td className="table-td">
           <div className="flex items-center justify-end gap-1" onClick={e => e.stopPropagation()}>
-            <button onClick={() => setPayFolio(f)} className="btn-primary text-xs px-3 py-1 whitespace-nowrap" title="Record payment">
-              <CreditCard size={12} /> Pay
-            </button>
+            {bal > 0 ? (
+              <button onClick={() => setPayFolio(f)} className="btn-primary text-xs px-3 py-1 whitespace-nowrap" title="Record payment">
+                <CreditCard size={12} /> Pay
+              </button>
+            ) : (
+              <span className="text-xs font-medium px-2 py-1 rounded-md whitespace-nowrap"
+                style={{ backgroundColor: 'var(--s-green-bg)', color: 'var(--s-green-text)' }}>Paid</span>
+            )}
             <ActionMenu iconOnly title="More actions" items={[
-              { label: 'Add charge', icon: Plus, onClick: () => setChargeFolio(f) },
+              ...(f.status === 'open' ? [{ label: 'Add charge', icon: Plus, onClick: () => setChargeFolio(f) }] : []),
               { label: 'View folio', icon: Eye, onClick: () => navigate(`/folio/${f.id}`) },
               { label: grouped ? 'Print invoice (this room only)' : 'Print invoice', icon: FileText,
                 onClick: () => folioApi.printInvoice({ folioId: f.id, scope: 'room' }) },
@@ -183,7 +203,7 @@ export default function BillingPage() {
     const title   = isGroup ? groupTitle(block.kind, block.payer) : block.guest?.full_name;
     const sub     = isGroup
       ? `${block.folios.length} stays on one account · one payment, one invoice`
-      : `${block.folios.length} open stays not combined yet`;
+      : `${block.folios.length} ${view === 'outstanding' ? 'open ' : ''}stays not combined yet`;
     const first   = block.folios[0].reservations;
 
     return (
@@ -206,10 +226,15 @@ export default function BillingPage() {
         </td>
         <td className="table-td">
           <div className="flex items-center justify-end gap-1">
-            {isGroup ? (
+            {isGroup && bal > 0 ? (
               <button onClick={() => setPayGroup({ reservationId: first.id, balance: bal, stays: block.folios.length })}
                 className="btn-primary text-xs px-3 py-1 whitespace-nowrap">
                 <CreditCard size={12} /> Pay All
+              </button>
+            ) : isGroup ? (
+              <button onClick={() => folioApi.printInvoice({ folioId: block.folios[0].id })}
+                className="btn-secondary text-xs px-3 py-1 whitespace-nowrap">
+                <FileText size={12} /> Invoice
               </button>
             ) : (
               <button onClick={() => confirmCombine(block)} disabled={combine.isPending}
@@ -232,24 +257,43 @@ export default function BillingPage() {
   return (
     <div className="space-y-5">
 
+      {/* Tabs */}
+      <div className="flex gap-0.5 p-1 rounded-lg w-fit" style={{ backgroundColor: 'var(--bg-subtle)' }}>
+        {VIEWS.map(v => (
+          <button key={v.value} onClick={() => changeView(v.value)}
+            className="px-3 py-1 text-xs font-medium rounded-md transition-all whitespace-nowrap"
+            style={{
+              backgroundColor: view === v.value ? 'var(--bg-surface)' : 'transparent',
+              color:           view === v.value ? 'var(--text-base)'  : 'var(--text-muted)',
+              boxShadow:       view === v.value ? 'var(--shadow-xs)'  : 'none',
+            }}>
+            {v.label}
+          </button>
+        ))}
+      </div>
+
       {/* Header stats */}
       <div className="grid grid-cols-3 gap-4">
-        <div className="stat-card">
-          <p className="stat-label">Open Folios</p>
-          <p className="text-2xl font-semibold mt-1" style={{ color: 'var(--text-base)' }}>{isLoading ? '—' : total}</p>
-        </div>
-        <div className="stat-card">
-          <p className="stat-label">Outstanding Balance</p>
-          <p className="text-2xl font-semibold mt-1" style={{ color: totalBalance > 0 ? 'var(--s-red-text)' : 'var(--s-green-text)' }}>
-            {isLoading ? '—' : formatCurrency(totalBalance)}
-          </p>
-        </div>
-        <div className="stat-card">
-          <p className="stat-label">Avg. per Folio</p>
-          <p className="text-2xl font-semibold mt-1" style={{ color: 'var(--text-base)' }}>
-            {isLoading || !total ? '—' : formatCurrency(Math.round(totalBalance / total))}
-          </p>
-        </div>
+        {(view === 'outstanding' ? [
+          { label: 'Open Folios',         value: summary.count },
+          { label: 'Outstanding Balance', value: formatCurrency(summary.balance), color: summary.balance > 0 ? 'var(--s-red-text)' : 'var(--s-green-text)' },
+          { label: 'Avg. per Folio',      value: summary.count ? formatCurrency(Math.round(summary.balance / summary.count)) : '—' },
+        ] : view === 'settled' ? [
+          { label: 'Paid Bills',   value: summary.count },
+          { label: 'Total Billed', value: formatCurrency(summary.charges) },
+          { label: 'Collected',    value: formatCurrency(summary.payments), color: 'var(--s-green-text)' },
+        ] : [
+          { label: 'Bills',       value: summary.count },
+          { label: 'Collected',   value: formatCurrency(summary.payments), color: 'var(--s-green-text)' },
+          { label: 'Outstanding', value: formatCurrency(summary.balance), color: summary.balance > 0 ? 'var(--s-red-text)' : 'var(--s-green-text)' },
+        ]).map(s => (
+          <div key={s.label} className="stat-card">
+            <p className="stat-label">{s.label}</p>
+            <p className="text-2xl font-semibold mt-1" style={{ color: s.color || 'var(--text-base)' }}>
+              {isLoading ? '—' : s.value}
+            </p>
+          </div>
+        ))}
       </div>
 
       {/* Controls */}
@@ -258,9 +302,27 @@ export default function BillingPage() {
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--text-muted)' }} />
           <input className="input pl-8 text-sm" placeholder="Guest, room, folio…" value={search} onChange={e => setSearch(e.target.value)} />
         </div>
+        {view !== 'outstanding' && (
+          <div className="flex items-center gap-2">
+            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Checked out</span>
+            <input type="date" className="input text-sm" style={{ width: 'auto' }} value={from}
+              max={to || undefined} onChange={e => { setFrom(e.target.value); setPage(1); }} />
+            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>to</span>
+            <input type="date" className="input text-sm" style={{ width: 'auto' }} value={to}
+              min={from || undefined} onChange={e => { setTo(e.target.value); setPage(1); }} />
+            {(from || to) && (
+              <button className="btn-secondary text-xs px-3 py-1.5 whitespace-nowrap"
+                onClick={() => { setFrom(''); setTo(''); setPage(1); }}>All time</button>
+            )}
+          </div>
+        )}
         <div className="flex-1" />
         <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
-          {folios.length} open folio{folios.length !== 1 ? 's' : ''} with balance
+          {view === 'outstanding'
+            ? `${total} open folio${total !== 1 ? 's' : ''} with balance`
+            : view === 'settled'
+              ? `${total} paid bill${total !== 1 ? 's' : ''}`
+              : `${total} bill${total !== 1 ? 's' : ''}`}
         </span>
       </div>
 
@@ -270,13 +332,24 @@ export default function BillingPage() {
           <div className="py-12"><LoadingSpinner center /></div>
         ) : folios.length === 0 ? (
           <div className="py-16 text-center space-y-2">
-            <CheckCircle2 size={32} className="mx-auto" style={{ color: 'var(--s-green-text)', opacity: 0.5 }} />
+            {view === 'outstanding' && !debouncedSearch
+              ? <CheckCircle2 size={32} className="mx-auto" style={{ color: 'var(--s-green-text)', opacity: 0.5 }} />
+              : <History size={32} className="mx-auto" style={{ color: 'var(--text-muted)', opacity: 0.5 }} />}
             <p className="text-sm font-medium" style={{ color: 'var(--text-base)' }}>
-              {search ? 'No matching folios' : 'No outstanding balances'}
+              {debouncedSearch ? 'No matching bills'
+                : view === 'outstanding' ? 'All bills are settled'
+                : 'No bills in this period'}
             </p>
             <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-              {search ? 'Try a different search' : 'All open folios are settled'}
+              {debouncedSearch ? 'Try a different search or date range'
+                : view === 'outstanding' ? 'Nothing is owed right now. Past bills are under the Paid tab.'
+                : 'Widen the dates or choose All time'}
             </p>
+            {view === 'outstanding' && !debouncedSearch && (
+              <button className="btn-secondary text-xs px-3 py-1.5 mt-2" onClick={() => changeView('settled')}>
+                View paid bills
+              </button>
+            )}
           </div>
         ) : (
           <table className="w-full">

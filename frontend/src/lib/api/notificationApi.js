@@ -5,3 +5,5 @@ export const getNotifications = (params = {}) => api.get('/notifications', { par
 export const getUnreadCount   = ()             => api.get('/notifications/unread-count');
 export const markRead         = (id)           => api.patch(`/notifications/${id}/read`);
 export const markAllRead      = ()             => api.patch('/notifications/read-all');
+export const remove           = (id)           => api.delete(`/notifications/${id}`);
+export const clearAll         = ()             => api.delete('/notifications');

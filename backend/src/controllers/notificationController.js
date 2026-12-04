@@ -29,6 +29,20 @@ export const markRead = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+export const remove = async (req, res, next) => {
+  try {
+    await notifService.deleteNotification(req.orgId, req.user.sub, req.params.id);
+    return sendSuccess(res, null, 'Notification deleted.');
+  } catch (err) { next(err); }
+};
+
+export const clearAll = async (req, res, next) => {
+  try {
+    await notifService.clearAll(req.orgId, req.user.sub);
+    return sendSuccess(res, null, 'Notifications cleared.');
+  } catch (err) { next(err); }
+};
+
 export const markAllRead = async (req, res, next) => {
   try {
     await notifService.markAllRead(req.orgId, req.user.sub);
