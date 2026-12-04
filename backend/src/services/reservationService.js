@@ -39,13 +39,16 @@
   // checkOut may be null: an "open" stay has no end date and holds the room until check-out.
   //  - an existing open stay (check_out_date null) conflicts with anything that ends after it began
   //  - a new open stay conflicts with every later booking in the room
-  const checkRoomAvailability = async (orgId, roomId, checkIn, checkOut, excludeId = null) => {
+  // includeCompleted: for back-dated stays a finished (checked-out) stay on those dates also holds the room
+  const checkRoomAvailability = async (orgId, roomId, checkIn, checkOut, excludeId = null, includeCompleted = false) => {
     let q = supabase
       .from('reservations')
       .select('id')
       .eq('org_id', orgId)
       .eq('room_id', roomId)
-      .in('status', [RESERVATION_STATUS.CONFIRMED, RESERVATION_STATUS.CHECKED_IN])
+      .in('status', includeCompleted
+        ? [RESERVATION_STATUS.CONFIRMED, RESERVATION_STATUS.CHECKED_IN, RESERVATION_STATUS.CHECKED_OUT]
+        : [RESERVATION_STATUS.CONFIRMED, RESERVATION_STATUS.CHECKED_IN])
       .or(`check_out_date.is.null,check_out_date.gt.${toYmd(checkIn)}`);
 
     if (checkOut) q = q.lt('check_in_date', toYmd(checkOut));
@@ -108,7 +111,9 @@
     return data;
   };
 
-  export const createReservation = async (orgId, payload, createdBy) => {
+  export const createReservation = async (orgId, payload, createdBy, opts = {}) => {
+    // opts.historical: a stay that is already over. Today's room state (blocked / out of order) is irrelevant;
+    // only whether the room was taken by another stay on those dates matters.
     const { guest_id, room_id, check_in_date,
             adults, children, booking_source, deposit_amount,
             special_requests, notes } = payload;
@@ -192,10 +197,10 @@
         .eq('org_id', orgId).eq('id', room_id).single();
 
       if (!room) throw new AppError('Room not found.', 404);
-      if (room.is_blocked) throw new AppError('Room is blocked.', 409);
+      if (room.is_blocked && !opts.historical) throw new AppError('Room is blocked.', 409);
       resolvedRoomTypeId = room.type_id;
 
-      const available = await checkRoomAvailability(orgId, room_id, check_in_date, check_out_date);
+      const available = await checkRoomAvailability(orgId, room_id, check_in_date, check_out_date, null, !!opts.historical);
       if (!available) throw new AppError('Room not available for selected dates.', 409);
     }
 
@@ -749,7 +754,7 @@
     const completed = !!outYmd && outYmd <= today;   // no check-out date = still staying
 
     // Reuse normal creation (guest/room checks, availability, rate plan, discount maths)
-    const created = await createReservation(orgId, payload, userId);
+    const created = await createReservation(orgId, payload, userId, { historical: completed });
     const stamp = (d, hour) => `${toYmd(d)}T${hour}:00:00.000Z`;
 
     try {

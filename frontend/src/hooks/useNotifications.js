@@ -61,7 +61,21 @@ export function useNotifications() {
     try { await notifApi.markAllRead(); } catch (_) {}
   }, []);
 
+  const dismiss = useCallback(async (id) => {
+    let removed = null;
+    setNotifications(prev => { removed = prev.find(n => n.id === id) || null; return prev.filter(n => n.id !== id); });
+    try { await notifApi.remove(id); }
+    catch (_) { if (removed) setNotifications(prev => [removed, ...prev]); }
+  }, []);
+
+  const clearAll = useCallback(async () => {
+    let before = [];
+    setNotifications(prev => { before = prev; return []; });
+    try { await notifApi.clearAll(); }
+    catch (_) { setNotifications(before); }   // server refused: put them back instead of lying
+  }, []);
+
   const unreadCount = notifications.filter(n => !n.read).length;
 
-  return { notifications, loading, unreadCount, markRead, markAllRead };
+  return { notifications, loading, unreadCount, markRead, markAllRead, dismiss, clearAll };
 }

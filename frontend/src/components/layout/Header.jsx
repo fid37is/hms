@@ -41,7 +41,7 @@ export default function Header() {
   const isAdmin                        = user?.role?.toLowerCase() === 'admin';
   const { mode, toggleTheme }          = useThemeStore();
   const { toggleSidebar }              = useUIStore();
-  const { notifications, unreadCount, markRead, markAllRead } = useNotifications();
+  const { notifications, unreadCount, markRead, markAllRead, dismiss, clearAll } = useNotifications();
   const [menuOpen,  setMenuOpen]  = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const menuRef  = useRef();
@@ -113,6 +113,8 @@ export default function Header() {
               notifications={notifications}
               onMarkRead={markRead}
               onMarkAllRead={markAllRead}
+              onDismiss={dismiss}
+              onClearRead={clearAll}
               onClose={() => setNotifOpen(false)}
             />
           )}
