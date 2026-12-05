@@ -25,3 +25,15 @@ export const classifyStay = (checkIn, checkOut) => {
   if (!checkOut) return 'in_house';
   return checkOut > today ? 'in_house' : 'completed';
 };
+
+/**
+ * Default "payment date" for a stay's payment form.
+ * A stay that was entered AFTER its check-out (a back-dated entry) was paid back then, so the payment
+ * belongs on the check-out date. Anything else defaults to today. The person can always change it.
+ */
+export const suggestedPaymentDate = (reservation) => {
+  const today = localToday();
+  const out = reservation?.check_out_date;
+  const entered = reservation?.created_at ? String(reservation.created_at).slice(0, 10) : null;
+  return out && entered && out < today && entered > out ? out : today;
+};

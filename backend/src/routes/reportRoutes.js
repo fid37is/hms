@@ -13,6 +13,7 @@ import {
   getGuestReport,
   getAuditLog,
 } from '../controllers/reportController.js';
+import { exportPdf } from '../controllers/exportController.js';
 
 const router = Router();
 router.use(authenticate);
@@ -39,6 +40,10 @@ router.get('/night-audit',
 // GET /api/v1/reports/guests?date_from=&date_to=
 router.get('/guests',
   requirePermission(PERMISSIONS.REPORTS.READ), getGuestReport);
+
+// GET /api/v1/reports/export/:type?date_from=&date_to=   (immigration | reservations | guests | payments | outstanding)
+router.get('/export/:type',
+  requirePermission(PERMISSIONS.REPORTS.READ), exportPdf);
 
 // GET /api/v1/reports/audit-log?user_id=&table_name=&action=&date_from=&date_to=
 router.get('/audit-log',

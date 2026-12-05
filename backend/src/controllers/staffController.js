@@ -19,6 +19,13 @@ export const createDepartment = async (req, res, next) => {
   } catch (err) { next(err); }
 };
 
+export const deleteDepartment = async (req, res, next) => {
+  try {
+    await staffService.deleteDepartment(req.orgId, req.params.id);
+    return sendSuccess(res, { id: req.params.id }, 'Department deleted.');
+  } catch (err) { next(err); }
+};
+
 export const updateDepartment = async (req, res, next) => {
   try {
     const data = await staffService.updateDepartment(req.orgId, req.params.id, req.body);

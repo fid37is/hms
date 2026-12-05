@@ -9,12 +9,16 @@ const toDate = (d) => new Date(d).toISOString().split('T')[0];
 
 export const getDashboardStats = async (orgId) => {
   const now        = new Date();
-  const today      = toDate(now);
+  // Days are the hotel's days, not UTC days: a payment at 00:30 Lagos time belongs to that day
+  const { data: tzCfg } = await supabase.from('hotel_config').select('timezone').eq('org_id', orgId).maybeSingle();
+  const tz    = tzCfg?.timezone || 'Africa/Lagos';
+  const dayIn = (d) => { try { return new Intl.DateTimeFormat('en-CA', { timeZone: tz }).format(new Date(d)); } catch { return toDate(d); } };
+  const today      = dayIn(now);
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
-  const weekAgo    = new Date(now.getTime() - 6 * 86400000);
+  const weekAgo    = new Date(now.getTime() - 7 * 86400000);   // a day of margin; days are bucketed below
 
   const last7Days = Array.from({ length: 7 }, (_, i) =>
-    toDate(new Date(weekAgo.getTime() + i * 86400000)));
+    dayIn(new Date(now.getTime() - (6 - i) * 86400000)));
 
   const [
     roomStats, todayArrivals, todayDepartures, inHouse,
@@ -79,7 +83,7 @@ export const getDashboardStats = async (orgId) => {
   const revenueByDay = last7Days.map(date => ({
     date,
     amount: (weekPayments.data || [])
-      .filter(p => String(p.received_at || p.created_at).startsWith(date))
+      .filter(p => dayIn(p.received_at || p.created_at) === date)
       .reduce((s, p) => s + (p.amount || 0), 0),
   }));
 

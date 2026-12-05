@@ -3,7 +3,7 @@
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
-import { supabase } from '../config/supabase.js';
+import { supabase, newAuthClient } from '../config/supabase.js';
 import { provisionHotelSubdomain, provisionCustomDomain } from './cloudflareService.js';
 import { env } from '../config/env.js';
 import { AppError } from '../middleware/errorHandler.js';
@@ -15,7 +15,7 @@ const generateRefreshToken = (payload) => jwt.sign(payload, env.JWT_SECRET, { ex
 // ─── Login ────────────────────────────────────────────────
 
 export const login = async (email, password) => {
-  const { data: authData, error: authError } = await supabase.auth.signInWithPassword({ email, password });
+  const { data: authData, error: authError } = await newAuthClient().auth.signInWithPassword({ email, password });
   if (authError || !authData.user) throw new AppError('Invalid email or password.', 401);
 
   const { data: user, error: userError } = await supabase
@@ -306,7 +306,7 @@ export const changePassword = async (userId, currentPassword, newPassword, force
   if (!userData) throw new AppError('User not found.', 404);
 
   if (!forceChange) {
-    const { error: signInError } = await supabase.auth.signInWithPassword({
+    const { error: signInError } = await newAuthClient().auth.signInWithPassword({
       email: userData.email, password: currentPassword,
     });
     if (signInError) throw new AppError('Current password is incorrect.', 401);

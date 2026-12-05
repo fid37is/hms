@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import SlidePanel from '../../components/shared/SlidePanel';
 import { usePanelLayout }             from '../../hooks/usePanelLayout';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -10,19 +11,22 @@ import ConfirmDialog   from '../../components/shared/ConfirmDialog';
 import StaffForm       from './components/StaffForm';
 import StaffDetail     from './components/StaffDetail';
 import LeaveRequests   from './components/LeaveRequests';
+import Departments     from './components/Departments';
 import { formatDate }  from '../../utils/format';
 import toast from 'react-hot-toast';
 
-const TABS        = ['Staff', 'Leave Requests'];
+const TABS        = ['Departments', 'Staff', 'Leave Requests'];
 
 
 export default function StaffPage() {
   const qc       = useQueryClient();
 
-  const [tab,          setTab]          = useState('Staff');
+  const [searchParams] = useSearchParams();
+  const [tab,          setTab]          = useState(searchParams.get('tab') === 'departments' ? 'Departments' : 'Staff');
   const [panel,        setPanel]        = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [showLeaveForm,setShowLeaveForm]= useState(false);
+  const [showDeptForm, setShowDeptForm] = useState(false);
   const [page,         setPage]         = useState(1);
 
   const openPanel  = (type, data = null) => setPanel({ type, data });
@@ -143,6 +147,11 @@ export default function StaffPage() {
                 <Plus size={14} /> Add Staff
               </button>
             )}
+            {tab === 'Departments' && (
+              <button onClick={() => setShowDeptForm(true)} className="btn-primary text-xs flex-shrink-0">
+                <Plus size={14} /> Add Department
+              </button>
+            )}
             {tab === 'Leave Requests' && !panelOpen && (
               <button onClick={() => setShowLeaveForm(true)} className="btn-primary text-xs flex-shrink-0">
                 <Plus size={14} /> Request Leave
@@ -164,6 +173,9 @@ export default function StaffPage() {
                 </div>
               )}
             </>
+          )}
+          {tab === 'Departments' && (
+            <Departments openForm={showDeptForm} onFormClose={() => setShowDeptForm(false)} />
           )}
           {tab === 'Leave Requests' && (
             <LeaveRequests openForm={showLeaveForm} onFormClose={() => setShowLeaveForm(false)} />

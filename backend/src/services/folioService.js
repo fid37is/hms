@@ -7,7 +7,7 @@ import { CURRENCY } from '../config/constants.js';
 const assembleFolio = async (orgId, folio) => {
   const [resResult, itemsResult, paymentsResult] = await Promise.all([
     supabase.from('reservations')
-      .select('id, reservation_no, status, check_in_date, check_out_date, rate_per_night, total_amount, guest_id, room_id, group_id, pay_separately')
+      .select('id, reservation_no, status, check_in_date, check_out_date, created_at, rate_per_night, total_amount, guest_id, room_id, group_id, pay_separately')
       .eq('org_id', orgId).eq('id', folio.reservation_id).single(),
     supabase.from('folio_items')
       .select('id, department, description, quantity, unit_price, amount, tax_amount, is_voided, void_reason, voided_at, posted_by, posted_at')
@@ -149,20 +149,34 @@ export const voidCharge = async (orgId, folioId, itemId, reason, voidedBy) => {
   return data;
 };
 
+// When was the money actually received? Staff can enter the real date for a payment taken earlier
+// (e.g. a back-dated stay) so revenue lands on that day. Today (or nothing) means "now".
+export const resolveReceivedAt = async (orgId, ymd) => {
+  const nowIso = new Date().toISOString();
+  if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(String(ymd))) return nowIso;
+  const { data: cfg } = await supabase.from('hotel_config').select('timezone').eq('org_id', orgId).maybeSingle();
+  let today;
+  try { today = new Intl.DateTimeFormat('en-CA', { timeZone: cfg?.timezone || 'Africa/Lagos' }).format(new Date()); }
+  catch { today = nowIso.slice(0, 10); }
+  if (ymd > today) throw new AppError('Payment date cannot be in the future.', 422);
+  return ymd === today ? nowIso : `${ymd}T12:00:00.000Z`;
+};
+
 export const addPayment = async (orgId, folioId, payload, receivedBy) => {
   const folio = await getFolioById(orgId, folioId);
   if (folio.status !== 'open') throw new AppError('Cannot add payment to a closed folio.', 409);
 
-  const { amount, method, gateway, gateway_ref, notes } = payload;
+  const { amount, method, gateway, gateway_ref, notes, received_at } = payload;
   if (amount > folio.balance)
     throw new AppError(`Payment exceeds outstanding balance.`, 409);
+  const receivedStamp = await resolveReceivedAt(orgId, received_at);
 
   const { data, error } = await supabase
     .from('payments')
     .insert({ org_id: orgId, folio_id: folioId, amount, method,
               gateway: gateway || null, gateway_ref: gateway_ref || null,
               status: 'completed', received_by: receivedBy,
-              notes: notes || null, received_at: new Date().toISOString() })
+              notes: notes || null, received_at: receivedStamp, created_at: receivedStamp })
     .select().single();
 
   if (error) throw new AppError(`Failed to record payment: ${error.message}`, 500);
@@ -252,26 +266,101 @@ export const closeShift = async (orgId, staffId, closingBalance, notes) => {
 const OPEN_FOLIO_SELECT = `
       id, folio_no, status, total_charges, total_payments, balance, created_at,
       reservations (
-        id, reservation_no, check_in_date, check_out_date, group_id, pay_separately,
+        id, reservation_no, check_in_date, check_out_date, created_at, group_id, pay_separately,
         rooms ( number ),
         guests ( id, full_name, phone )
       )
     `;
 
-export const getOpenFolios = async (orgId, page = 1, limit = 25) => {
+// Bills list.
+//   view   'outstanding' (default) folios that still owe money
+//          'settled'     fully paid bills (history)
+//          'all'         both
+//   from / to   (YYYY-MM-DD) limit settled/all views to stays that checked out in that window
+//   search      guest, group payer, room, reservation or folio number
+const cleanTerm = (s) => String(s || '').replace(/[%,()*\\]/g, ' ').trim();
+
+const resolveBillSearch = async (orgId, term) => {
+  const s = cleanTerm(term);
+  if (!s) return null;
+  const like = `%${s}%`;
+  const [{ data: byFolio }, { data: guests }, { data: rooms }, { data: byRes }] = await Promise.all([
+    supabase.from('folios').select('id').eq('org_id', orgId).ilike('folio_no', like).limit(200),
+    supabase.from('guests').select('id').eq('org_id', orgId).or(`full_name.ilike.${like},phone.ilike.${like}`).limit(200),
+    supabase.from('rooms').select('id').eq('org_id', orgId).ilike('number', like).limit(200),
+    supabase.from('reservations').select('id').eq('org_id', orgId).ilike('reservation_no', like).limit(200),
+  ]);
+  const guestIds = (guests || []).map(g => g.id);
+  const roomIds  = (rooms  || []).map(r => r.id);
+  const resIds   = new Set((byRes || []).map(r => r.id));
+
+  const more = [];
+  if (guestIds.length) more.push(supabase.from('reservations').select('id').eq('org_id', orgId).in('guest_id', guestIds).limit(500));
+  if (roomIds.length)  more.push(supabase.from('reservations').select('id').eq('org_id', orgId).in('room_id', roomIds).limit(500));
+  if (guestIds.length) {
+    // a group is also found by the name of the host who pays for it
+    const { data: gr } = await supabase.from('booking_groups').select('id').eq('org_id', orgId).in('payer_guest_id', guestIds);
+    const gids = (gr || []).map(g => g.id);
+    if (gids.length) more.push(supabase.from('reservations').select('id').eq('org_id', orgId).in('group_id', gids).limit(500));
+  }
+  for (const { data } of await Promise.all(more)) (data || []).forEach(r => resIds.add(r.id));
+  return { folioIds: (byFolio || []).map(f => f.id), reservationIds: [...resIds] };
+};
+
+export const getOpenFolios = async (orgId, page = 1, limit = 25, opts = {}) => {
   const from = (page - 1) * limit;
+  const view = ['settled', 'all'].includes(opts.view) ? opts.view : 'outstanding';
+  const ymd  = /^\d{4}-\d{2}-\d{2}$/;
+  const dateFrom = ymd.test(opts.from || '') ? opts.from : null;
+  const dateTo   = ymd.test(opts.to   || '') ? opts.to   : null;
+  const useDates = view !== 'outstanding' && !!(dateFrom || dateTo);
 
-  const { data, error, count } = await supabase
-    .from('folios')
-    .select(OPEN_FOLIO_SELECT, { count: 'exact' })
-    .eq('org_id', orgId)
-    .neq('status', 'voided')
-    .gt('balance', 0)
-    .order('created_at', { ascending: false })
-    .range(from, from + limit - 1);
+  const search = await resolveBillSearch(orgId, opts.search);
+  const emptySummary = { count: 0, charges: 0, payments: 0, balance: 0 };
+  if (search && !search.folioIds.length && !search.reservationIds.length)
+    return { data: [], total: 0, groups: {}, summary: emptySummary };
 
-  if (error) throw new AppError('Failed to fetch open folios.', 500);
+  const select = useDates ? OPEN_FOLIO_SELECT.replace('reservations (', 'reservations!inner (') : OPEN_FOLIO_SELECT;
+
+  const byView = (q) => {
+    if (view === 'outstanding') return q.gt('balance', 0);
+    if (view === 'settled')     return q.lte('balance', 0).gt('total_charges', 0);
+    return q;
+  };
+  const apply = (q) => {
+    q = byView(q.eq('org_id', orgId).neq('status', 'voided'));
+    if (useDates) {
+      if (dateFrom) q = q.gte('reservations.check_out_date', dateFrom);
+      if (dateTo)   q = q.lte('reservations.check_out_date', dateTo);
+    }
+    if (search) {
+      const parts = [];
+      if (search.folioIds.length)       parts.push(`id.in.(${search.folioIds.join(',')})`);
+      if (search.reservationIds.length) parts.push(`reservation_id.in.(${search.reservationIds.join(',')})`);
+      q = q.or(parts.join(','));
+    }
+    return q;
+  };
+
+  const { data, error, count } = await apply(
+    supabase.from('folios').select(select, { count: 'exact' })
+  ).order('created_at', { ascending: false }).range(from, from + limit - 1);
+
+  if (error) throw new AppError('Failed to fetch bills.', 500);
   let rows = data || [];
+
+  // totals across everything that matches (not just this page)
+  const { data: sumRows } = await apply(
+    supabase.from('folios').select(useDates
+      ? 'total_charges, total_payments, balance, reservations!inner(check_out_date)'
+      : 'total_charges, total_payments, balance')
+  ).range(0, 4999);
+  const summary = (sumRows || []).reduce((s, f) => ({
+    count:    s.count + 1,
+    charges:  s.charges  + (f.total_charges  || 0),
+    payments: s.payments + (f.total_payments || 0),
+    balance:  s.balance  + (f.balance        || 0),
+  }), { ...emptySummary });
 
   // Stays in a booking group are shown (and paid, and invoiced) together: pull in the rest of any
   // group that is only partly on this page, and say who is in charge of each group.
@@ -294,14 +383,15 @@ export const getOpenFolios = async (orgId, page = 1, limit = 25) => {
     for (const gid of groupIds) if (!groups[gid]) groups[gid] = { kind: 'host', payer: null };
 
     const have = new Set(rows.map(f => f.id));
-    const { data: sibs } = await supabase
-      .from('folios').select(OPEN_FOLIO_SELECT)
-      .eq('org_id', orgId).neq('status', 'voided').gt('balance', 0)
-      .in('reservation_id', (resRows || []).map(r => r.id));
+    const { data: sibs } = await byView(
+      supabase.from('folios').select(OPEN_FOLIO_SELECT)
+        .eq('org_id', orgId).neq('status', 'voided')
+        .in('reservation_id', (resRows || []).map(r => r.id))
+    );
     rows = [...rows, ...(sibs || []).filter(f => !have.has(f.id))];
   }
 
-  return { data: rows, total: count || 0, groups };
+  return { data: rows, total: count || 0, groups, summary };
 };
 
 // ── Invoice bundles ─────────────────────────────────────────────────────────

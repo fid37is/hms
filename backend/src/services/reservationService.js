@@ -6,7 +6,7 @@
   import { RESERVATION_STATUS, ROOM_STATUS } from '../config/constants.js';
   import { randomUUID }           from 'crypto';
   import { calcDiscount, discountLabel, priceStay, stayDiscount, resolveRatePlan } from './pricingService.js';
-  import { recalcFolioTotals as recalcAndSyncFolio } from './folioService.js';
+  import { recalcFolioTotals as recalcAndSyncFolio, resolveReceivedAt } from './folioService.js';
 
   const getNightCount = (checkIn, checkOut) =>
     Math.ceil((new Date(checkOut) - new Date(checkIn)) / (1000 * 60 * 60 * 24));
@@ -1048,7 +1048,7 @@
     return data;
   };
 
-  export const markPaymentReceived = async (orgId, id, { payment_status = 'paid', payment_ref } = {}, receivedBy = null) => {
+  export const markPaymentReceived = async (orgId, id, { payment_status = 'paid', payment_ref, received_at } = {}, receivedBy = null) => {
     const reservation = await getReservationById(orgId, id);
 
     if (!['pending', 'pending_transfer'].includes(reservation.payment_status))
@@ -1061,9 +1061,14 @@
       if (folio && folio.balance > 0) {
         const methods = ['cash', 'card', 'bank_transfer', 'mobile_money', 'other'];
         const method  = methods.includes(reservation.payment_method) ? reservation.payment_method : 'cash';
+        // A stay entered after it was over (a back-dated entry) was paid on its check-out day, not today
+        const entered  = String(reservation.created_at || '').slice(0, 10);
+        const backDated = reservation.check_out_date && entered && entered > reservation.check_out_date;
+        const stamp = await resolveReceivedAt(orgId, received_at || (backDated ? reservation.check_out_date : null));
         const { error: payErr } = await supabase.from('payments').insert({
           org_id: orgId, folio_id: folio.id, amount: folio.balance, method, status: 'completed',
           gateway_ref: payment_ref || null, notes: 'Marked as paid', received_by: receivedBy,
+          received_at: stamp, created_at: stamp,
         });
         if (payErr) throw new AppError('Failed to record the payment.', 500);
         await recalcFolioTotals(orgId, folio.id);
@@ -1404,7 +1409,8 @@
 
   // One payment for the whole group, shared out across the rooms' folios (earliest check-in first).
   // Rooms not yet checked in pay at their own check-in; pay_separately rooms are left out.
-  export const payGroup = async (orgId, id, { amount, method, notes }, receivedBy) => {
+  export const payGroup = async (orgId, id, { amount, method, notes, received_at }, receivedBy) => {
+    const receivedStamp = await resolveReceivedAt(orgId, received_at);
     const group = await getGroup(orgId, id);
     if (!group.group_id) throw new AppError('This reservation is not part of a group.', 409);
 
@@ -1423,7 +1429,7 @@
         const part = Math.min(remaining, m.folio.balance);
         const { data: pay, error } = await supabase.from('payments').insert({
           org_id: orgId, folio_id: m.folio.id, amount: part, method,
-          status: 'completed', received_by: receivedBy, received_at: new Date().toISOString(),
+          status: 'completed', received_by: receivedBy, received_at: receivedStamp, created_at: receivedStamp,
           notes: `Group payment${notes ? `: ${notes}` : ''} (${m.reservation_no})`,
         }).select().single();
         if (error) throw new AppError(`Failed to record payment: ${error.message}`, 500);

@@ -46,7 +46,7 @@ export const searchGuests = async (orgId, query) => {
 
 // Empty strings from forms must become NULL — Postgres rejects '' for DATE and
 // CHECK-constrained columns, and blank optional fields shouldn't be stored as ''.
-const NULLABLE_FIELDS = ['email','phone','nationality','id_type','id_number','company_name','date_of_birth','address','notes'];
+const NULLABLE_FIELDS = ['email','phone','nationality','id_type','id_number','company_name','date_of_birth','address','occupation','visa_type','notes'];
 const normalizeGuestPayload = (payload = {}) => {
   const out = { ...payload };
   for (const f of NULLABLE_FIELDS) {

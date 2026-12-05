@@ -1,6 +1,8 @@
 import api from '../axios';
 export const getDepartments   = ()       => api.get('/staff/departments');
 export const createDepartment = (data)   => api.post('/staff/departments', data);
+export const updateDepartment = (id, d)  => api.patch(`/staff/departments/${id}`, d);
+export const deleteDepartment = (id)     => api.delete(`/staff/departments/${id}`);
 export const getStaff         = (params) => api.get('/staff', { params });
 export const getStaffById     = (id)     => api.get(`/staff/${id}`);
 export const createStaff      = (data)   => api.post('/staff', data);

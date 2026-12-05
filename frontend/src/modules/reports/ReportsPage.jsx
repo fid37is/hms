@@ -3,8 +3,9 @@ import OccupancyReport from './components/OccupancyReport';
 import RevenueReport   from './components/RevenueReport';
 import NightAudit      from './components/NightAudit';
 import AuditLog        from './components/AuditLog';
+import Exports         from './components/Exports';
 
-const TABS = ['Occupancy', 'Revenue', 'Night Audit', 'Audit Log'];
+const TABS = ['Occupancy', 'Revenue', 'Night Audit', 'Exports', 'Audit Log'];
 
 export default function ReportsPage() {
   const [tab, setTab] = useState('Occupancy');
@@ -30,6 +31,7 @@ export default function ReportsPage() {
       {tab === 'Occupancy'   && <OccupancyReport />}
       {tab === 'Revenue'     && <RevenueReport />}
       {tab === 'Night Audit' && <NightAudit />}
+      {tab === 'Exports'     && <Exports />}
       {tab === 'Audit Log'   && <AuditLog />}
     </div>
   );

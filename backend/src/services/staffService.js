@@ -10,10 +10,25 @@ export const getAllDepartments = async (orgId) => {
     .from('departments').select('id, name, manager_id').eq('org_id', orgId).order('name');
 
   if (error) throw new AppError(`Failed to fetch departments: ${error.message}`, 500);
-  return data;
+
+  // how many staff sit in each department (shown on the management screen)
+  const { data: staffRows } = await supabase
+    .from('staff').select('department_id').eq('org_id', orgId).not('department_id', 'is', null);
+  const counts = {};
+  for (const s of staffRows || []) counts[s.department_id] = (counts[s.department_id] || 0) + 1;
+  return (data || []).map(d => ({ ...d, staff_count: counts[d.id] || 0 }));
+};
+
+const nameTaken = async (orgId, name, exceptId = null) => {
+  let q = supabase.from('departments').select('id').eq('org_id', orgId).ilike('name', name.trim()).limit(1);
+  if (exceptId) q = q.neq('id', exceptId);
+  const { data } = await q;
+  return !!data?.length;
 };
 
 export const createDepartment = async (orgId, payload) => {
+  if (await nameTaken(orgId, payload.name))
+    throw new AppError('A department with this name already exists.', 409);
   const { data, error } = await supabase
     .from('departments').insert({ ...payload, org_id: orgId }).select().single();
 
@@ -22,6 +37,8 @@ export const createDepartment = async (orgId, payload) => {
 };
 
 export const updateDepartment = async (orgId, id, payload) => {
+  if (payload.name && await nameTaken(orgId, payload.name, id))
+    throw new AppError('A department with this name already exists.', 409);
   const { data, error } = await supabase
     .from('departments').update(payload).eq('org_id', orgId).eq('id', id).select().single();
 
@@ -211,6 +228,10 @@ export const reviewLeaveRequest = async (orgId, id, status, reviewNotes, reviewe
 };
 
 export const deleteDepartment = async (orgId, id) => {
+  const { count } = await supabase.from('staff').select('id', { count: 'exact', head: true })
+    .eq('org_id', orgId).eq('department_id', id);
+  if (count > 0)
+    throw new AppError(`${count} staff member${count > 1 ? 's are' : ' is'} in this department. Move them to another department first.`, 409);
   const { error } = await supabase
     .from('departments').delete().eq('org_id', orgId).eq('id', id);
   if (error) throw new AppError(`Failed to delete department: ${error.message}`, 500);

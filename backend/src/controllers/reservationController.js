@@ -239,9 +239,9 @@ export const getTodayDepartures = async (req, res, next) => {
 
 export const markPaymentReceived = async (req, res, next) => {
   try {
-    const { payment_status, payment_ref } = req.body;
+    const { payment_status, payment_ref, received_at } = req.body;
     const data = await reservationService.markPaymentReceived(
-      req.orgId, req.params.id, { payment_status, payment_ref }, req.user?.sub || null
+      req.orgId, req.params.id, { payment_status, payment_ref, received_at }, req.user?.sub || null
     );
     return sendSuccess(res, data, 'Payment status updated.');
   } catch (err) { next(err); }

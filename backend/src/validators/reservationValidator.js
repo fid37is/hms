@@ -113,4 +113,5 @@ export const groupPaymentSchema = Joi.object({
   amount: Joi.number().integer().min(1).required(),
   method: Joi.string().valid('cash', 'card', 'bank_transfer', 'mobile_money').required(),
   notes:  Joi.string().trim().optional().allow('', null),
+  received_at: Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/).optional().allow('', null), // date the money was received
 });
