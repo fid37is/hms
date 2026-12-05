@@ -18,6 +18,8 @@ export const createGuestSchema = Joi.object({
   company_name:   Joi.string().trim().optional().allow('', null),
   date_of_birth:  Joi.date().iso().optional().allow('', null),
   address:        Joi.string().trim().optional().allow('', null),
+  occupation:     Joi.string().trim().optional().allow('', null),
+  visa_type:      Joi.string().trim().optional().allow('', null),
   preferences:    Joi.object().optional().default({}),
   notes:          Joi.string().trim().optional().allow('', null),
 });
@@ -38,6 +40,8 @@ export const updateGuestSchema = Joi.object({
   company_name:   Joi.string().trim().optional().allow('', null),
   date_of_birth:  Joi.date().iso().optional().allow('', null),
   address:        Joi.string().trim().optional().allow('', null),
+  occupation:     Joi.string().trim().optional().allow('', null),
+  visa_type:      Joi.string().trim().optional().allow('', null),
   preferences:    Joi.object().optional(),
   notes:          Joi.string().trim().optional().allow('', null),
 });

@@ -11,6 +11,7 @@ import StatusBadge    from '../../components/shared/StatusBadge';
 import SlidePanel      from '../../components/shared/SlidePanel';
 import AddChargeForm  from './components/AddChargeForm';
 import PaymentForm    from './components/PaymentForm';
+import { suggestedPaymentDate } from '../../utils/backdate';
 import { formatCurrency, formatDateTime } from '../../utils/format';
 import toast from 'react-hot-toast';
 
@@ -56,7 +57,7 @@ export default function FolioPage() {
   const onGroupBill = !!folio.reservation?.group_id && !folio.reservation?.pay_separately;
 
   return (
-    <div className="space-y-5">                    {/* full width, matches the other pages */}
+    <div className="space-y-5">
       <div className="flex items-center gap-3">
         <button onClick={() => navigate(-1)} className="btn-ghost gap-1.5"
           style={{ color: 'var(--text-muted)' }}>
@@ -226,7 +227,7 @@ export default function FolioPage() {
       </SlidePanel>
 
       <SlidePanel open={showPayment} onClose={() => setShowPayment(false)} title="Record Payment">
-        <PaymentForm folioId={id} balance={balance}
+        <PaymentForm folioId={id} balance={balance} defaultDate={suggestedPaymentDate(folio.reservation)}
           onSuccess={() => { setShowPayment(false); qc.invalidateQueries(['folio', id]); qc.invalidateQueries(['folio-res']); qc.invalidateQueries(['reservations']); qc.invalidateQueries(['reservation']); }} />
       </SlidePanel>
     </div>

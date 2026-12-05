@@ -10,6 +10,7 @@ import LoadingSpinner from '../../components/shared/LoadingSpinner';
 import Modal from '../../components/shared/Modal';
 import ActionMenu from '../../components/shared/ActionMenu';
 import PaymentForm from './components/PaymentForm';
+import { suggestedPaymentDate } from '../../utils/backdate';
 import GroupPaymentForm from './components/GroupPaymentForm';
 import AddChargeForm from './components/AddChargeForm';
 import { formatCurrency, formatDate } from '../../utils/format';
@@ -227,7 +228,7 @@ export default function BillingPage() {
         <td className="table-td">
           <div className="flex items-center justify-end gap-1">
             {isGroup && bal > 0 ? (
-              <button onClick={() => setPayGroup({ reservationId: first.id, balance: bal, stays: block.folios.length })}
+              <button onClick={() => setPayGroup({ reservationId: first.id, balance: bal, stays: block.folios.length, defaultDate: suggestedPaymentDate(first) })}
                 className="btn-primary text-xs px-3 py-1 whitespace-nowrap">
                 <CreditCard size={12} /> Pay All
               </button>
@@ -391,6 +392,7 @@ export default function BillingPage() {
           <PaymentForm
             folioId={payFolio.id}
             balance={payFolio.balance || 0}
+            defaultDate={suggestedPaymentDate(payFolio.reservations)}
             onSuccess={() => { setPayFolio(null); qc.invalidateQueries(['open-folios']); toast.success('Payment recorded'); }}
           />
         )}
@@ -400,7 +402,7 @@ export default function BillingPage() {
       <Modal open={!!payGroup} onClose={() => setPayGroup(null)} title="Record Group Payment">
         {payGroup && (
           <GroupPaymentForm
-            reservationId={payGroup.reservationId} balance={payGroup.balance} stays={payGroup.stays}
+            reservationId={payGroup.reservationId} balance={payGroup.balance} stays={payGroup.stays} defaultDate={payGroup.defaultDate}
             onSuccess={() => {
               setPayGroup(null);
               qc.invalidateQueries(['open-folios']); qc.invalidateQueries(['res-group']); qc.invalidateQueries(['reservations']);

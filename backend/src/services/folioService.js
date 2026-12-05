@@ -7,7 +7,7 @@ import { CURRENCY } from '../config/constants.js';
 const assembleFolio = async (orgId, folio) => {
   const [resResult, itemsResult, paymentsResult] = await Promise.all([
     supabase.from('reservations')
-      .select('id, reservation_no, status, check_in_date, check_out_date, rate_per_night, total_amount, guest_id, room_id, group_id, pay_separately')
+      .select('id, reservation_no, status, check_in_date, check_out_date, created_at, rate_per_night, total_amount, guest_id, room_id, group_id, pay_separately')
       .eq('org_id', orgId).eq('id', folio.reservation_id).single(),
     supabase.from('folio_items')
       .select('id, department, description, quantity, unit_price, amount, tax_amount, is_voided, void_reason, voided_at, posted_by, posted_at')
@@ -266,7 +266,7 @@ export const closeShift = async (orgId, staffId, closingBalance, notes) => {
 const OPEN_FOLIO_SELECT = `
       id, folio_no, status, total_charges, total_payments, balance, created_at,
       reservations (
-        id, reservation_no, check_in_date, check_out_date, group_id, pay_separately,
+        id, reservation_no, check_in_date, check_out_date, created_at, group_id, pay_separately,
         rooms ( number ),
         guests ( id, full_name, phone )
       )

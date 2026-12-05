@@ -1048,7 +1048,7 @@
     return data;
   };
 
-  export const markPaymentReceived = async (orgId, id, { payment_status = 'paid', payment_ref } = {}, receivedBy = null) => {
+  export const markPaymentReceived = async (orgId, id, { payment_status = 'paid', payment_ref, received_at } = {}, receivedBy = null) => {
     const reservation = await getReservationById(orgId, id);
 
     if (!['pending', 'pending_transfer'].includes(reservation.payment_status))
@@ -1061,9 +1061,14 @@
       if (folio && folio.balance > 0) {
         const methods = ['cash', 'card', 'bank_transfer', 'mobile_money', 'other'];
         const method  = methods.includes(reservation.payment_method) ? reservation.payment_method : 'cash';
+        // A stay entered after it was over (a back-dated entry) was paid on its check-out day, not today
+        const entered  = String(reservation.created_at || '').slice(0, 10);
+        const backDated = reservation.check_out_date && entered && entered > reservation.check_out_date;
+        const stamp = await resolveReceivedAt(orgId, received_at || (backDated ? reservation.check_out_date : null));
         const { error: payErr } = await supabase.from('payments').insert({
           org_id: orgId, folio_id: folio.id, amount: folio.balance, method, status: 'completed',
           gateway_ref: payment_ref || null, notes: 'Marked as paid', received_by: receivedBy,
+          received_at: stamp, created_at: stamp,
         });
         if (payErr) throw new AppError('Failed to record the payment.', 500);
         await recalcFolioTotals(orgId, folio.id);

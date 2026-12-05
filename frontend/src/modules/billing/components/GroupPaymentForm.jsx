@@ -10,8 +10,8 @@ const METHODS = ['cash', 'card', 'bank_transfer', 'mobile_money'];
 
 // One payment for every stay on a group's bill. It is shared out across the stays' folios, earliest check-in first.
 // reservationId: any stay in the group · balance: what the group's bill still owes (kobo)
-export default function GroupPaymentForm({ reservationId, balance, stays, onSuccess }) {
-  const [form, setForm] = useState(() => ({ amount: (balance / 100).toFixed(2), method: 'cash', notes: '', received_at: todayLocal() }));
+export default function GroupPaymentForm({ reservationId, balance, stays, defaultDate, onSuccess }) {
+  const [form, setForm] = useState(() => ({ amount: (balance / 100).toFixed(2), method: 'cash', notes: '', received_at: defaultDate || todayLocal() }));
 
   const save = useMutation({
     mutationFn: (d) => resApi.payGroup(reservationId, d),

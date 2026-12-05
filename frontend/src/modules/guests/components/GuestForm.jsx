@@ -37,7 +37,7 @@ const tomorrowStr = () => { const d = new Date(); d.setDate(d.getDate() + 1); re
 
 // Optional text fields: send null instead of '' so the API/DB never see blanks
 const GUEST_FIELDS = ['full_name','email','phone','nationality','date_of_birth','address',
-                      'company_name','id_type','id_number','category','notes'];
+                      'company_name','id_type','id_number','occupation','visa_type','category','notes'];
 const cleanGuestPayload = (form) => {
   const out = {};
   GUEST_FIELDS.forEach(k => {
@@ -95,6 +95,8 @@ export default function GuestForm({ guest, onSuccess, onClose }) {
     company_name:  guest?.company_name  ?? '',
     id_type:       guest?.id_type       ?? '',
     id_number:     guest?.id_number     ?? '',
+    occupation:    guest?.occupation    ?? '',
+    visa_type:     guest?.visa_type     ?? '',
     category:      guest?.category      ?? 'regular',
     notes:         guest?.notes         ?? '',
   }));
@@ -279,6 +281,11 @@ export default function GuestForm({ guest, onSuccess, onClose }) {
           <input id="gf-addr" name="address" className="input"
             placeholder="Home or billing address" value={form.address} onChange={set} />
         </Field>
+
+        <Field label="Occupation" htmlFor="gf-occ">
+          <input id="gf-occ" name="occupation" className="input"
+            placeholder="e.g. Student, Trader, Engineer" value={form.occupation} onChange={set} />
+        </Field>
       </Section>
 
       {/* ── Identification ───────────────────────────────────── */}
@@ -295,6 +302,11 @@ export default function GuestForm({ guest, onSuccess, onClose }) {
               placeholder="Document number" value={form.id_number} onChange={set} />
           </Field>
         </Row>
+
+        <Field label="Type of Visa" htmlFor="gf-visa">
+          <input id="gf-visa" name="visa_type" className="input"
+            placeholder="Foreign nationals only, e.g. Visitor, Business" value={form.visa_type} onChange={set} />
+        </Field>
       </Section>
 
       {/* ── Classification ───────────────────────────────────── */}

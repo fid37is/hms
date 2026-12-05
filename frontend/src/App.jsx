@@ -2,6 +2,7 @@ import { Routes, Route, Navigate } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 import { useAuthStore } from './store/authStore';
 import AppShell from './components/layout/AppShell';
+import PdfViewer from './components/shared/PdfViewer';
 // Super-Admin module
 import SuperAdminLoginPage       from './modules/superAdmin/SuperAdminLoginPage';
 import SuperAdminShell           from './modules/superAdmin/SuperAdminShell';
@@ -51,6 +52,7 @@ import MaintenancePage   from './modules/maintenance/MaintenancePage';
 import StaffPage         from './modules/staff/StaffPage';
 import DepartmentPage    from './modules/staff/DepartmentPage';
 import ReportsPage       from './modules/reports/ReportsPage';
+import ExportReportPage  from './modules/reports/ExportReportPage';
 import ChatPage          from './modules/chat/ChatPage';
 import SettingsPage      from './modules/settings/SettingsPage';
 import CustomizePage     from './modules/settings/pages/CustomizePage';
@@ -87,6 +89,7 @@ function AuthRoute({ children }) {
 export default function App() {
   return (
     <>
+      <PdfViewer />
       <Toaster position="top-right"
         toastOptions={{
           style: {
@@ -144,6 +147,7 @@ export default function App() {
           <Route path="/staff"        element={<StaffPage />} />
           <Route path="/staff/departments/:id" element={<DepartmentPage />} />
           <Route path="/reports"      element={<ReportsPage />} />
+          <Route path="/reports/exports/:type" element={<ExportReportPage />} />
           <Route path="/chat"         element={<ChatPage />} />
           <Route path="/fnb"          element={<FnbPage />} />
           <Route path="/night-audit"  element={<NightAuditPage />} />

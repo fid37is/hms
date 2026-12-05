@@ -8,12 +8,12 @@ const todayLocal = () => { const d = new Date(); return `${d.getFullYear()}-${St
 
 const METHODS = ['cash','card','bank_transfer','mobile_money','complimentary','other'];
 
-export default function PaymentForm({ folioId, balance, onSuccess }) {
+export default function PaymentForm({ folioId, balance, defaultDate, onSuccess }) {
   const [form, setForm] = useState(() => ({
     amount: (balance / 100).toFixed(2),
     method: 'cash',
     notes:  '',
-    received_at: todayLocal(),
+    received_at: defaultDate || todayLocal(),
   }));
 
   const save = useMutation({
