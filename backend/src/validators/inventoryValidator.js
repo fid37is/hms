@@ -29,6 +29,7 @@ export const updateSupplierSchema = Joi.object({
 export const createItemSchema = Joi.object({
   name:          Joi.string().trim().required(),
   category:      Joi.string().trim().optional().allow('', null),
+  subcategory:   Joi.string().trim().max(60).optional().allow('', null),
   department:    Joi.string().trim().optional().allow('', null),
   unit:          Joi.string().trim().required(),
   current_stock: Joi.number().min(0).default(0),
@@ -42,6 +43,7 @@ export const createItemSchema = Joi.object({
 export const updateItemSchema = Joi.object({
   name:          Joi.string().trim().optional(),
   category:      Joi.string().trim().optional(),
+  subcategory:   Joi.string().trim().max(60).optional().allow('', null),
   department:    Joi.string().trim().optional().allow('', null),
   unit:          Joi.string().trim().optional(),
   reorder_level: Joi.number().min(0).optional(),
