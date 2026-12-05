@@ -53,6 +53,7 @@ import StaffPage         from './modules/staff/StaffPage';
 import DepartmentPage    from './modules/staff/DepartmentPage';
 import ReportsPage       from './modules/reports/ReportsPage';
 import ExportReportPage  from './modules/reports/ExportReportPage';
+import NotificationsPage  from './modules/notifications/NotificationsPage';
 import ChatPage          from './modules/chat/ChatPage';
 import SettingsPage      from './modules/settings/SettingsPage';
 import CustomizePage     from './modules/settings/pages/CustomizePage';
@@ -148,6 +149,7 @@ export default function App() {
           <Route path="/staff/departments/:id" element={<DepartmentPage />} />
           <Route path="/reports"      element={<ReportsPage />} />
           <Route path="/reports/exports/:type" element={<ExportReportPage />} />
+          <Route path="/notifications" element={<NotificationsPage />} />
           <Route path="/chat"         element={<ChatPage />} />
           <Route path="/fnb"          element={<FnbPage />} />
           <Route path="/night-audit"  element={<NightAuditPage />} />

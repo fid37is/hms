@@ -9,19 +9,26 @@ import { io }               from 'socket.io-client';
 import { useAuthStore }     from '../store/authStore';
 import * as notifApi        from '../lib/api/notificationApi';
 
+const FIRST_PAGE = 40;
+const NEXT_PAGE  = 30;
+
 const SOCKET_URL = import.meta.env.VITE_API_URL?.replace('/api/v1', '') || 'http://localhost:3000';
 
 export function useNotifications() {
   const { token } = useAuthStore();
   const [notifications, setNotifications] = useState([]);
   const [loading,       setLoading]       = useState(true);
+  const [hasMore,       setHasMore]       = useState(false);
+  const [loadingMore,   setLoadingMore]   = useState(false);
   const socketRef = useRef(null);
 
   // ── Load from REST on mount ──────────────────────────────────────────────
   const loadNotifications = useCallback(async () => {
     try {
-      const res = await notifApi.getNotifications({ limit: 40 });
-      setNotifications(res.data.data || []);
+      const res  = await notifApi.getNotifications({ limit: FIRST_PAGE });
+      const rows = res.data.data || [];
+      setNotifications(rows);
+      setHasMore(rows.length >= FIRST_PAGE);
     } catch (_) {}
     finally { setLoading(false); }
   }, []);
@@ -50,6 +57,20 @@ export function useNotifications() {
     return () => { s.disconnect(); socketRef.current = null; };
   }, [token]);
 
+  // Older notifications, for the Notifications page
+  const loadMore = useCallback(async () => {
+    const oldest = notifications[notifications.length - 1]?.created_at;
+    if (!oldest || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const res  = await notifApi.getNotifications({ limit: NEXT_PAGE, before: oldest });
+      const rows = res.data.data || [];
+      setNotifications(prev => [...prev, ...rows.filter(r => !prev.some(n => n.id === r.id))]);
+      setHasMore(rows.length >= NEXT_PAGE);
+    } catch (_) {}
+    finally { setLoadingMore(false); }
+  }, [notifications, loadingMore]);
+
   // ── Actions ──────────────────────────────────────────────────────────────
   const markRead = useCallback(async (id) => {
     setNotifications(prev => prev.map(n => n.id === id ? { ...n, read: true } : n));
@@ -77,5 +98,5 @@ export function useNotifications() {
 
   const unreadCount = notifications.filter(n => !n.read).length;
 
-  return { notifications, loading, unreadCount, markRead, markAllRead, dismiss, clearAll };
+  return { notifications, loading, hasMore, loadingMore, loadMore, unreadCount, markRead, markAllRead, dismiss, clearAll };
 }

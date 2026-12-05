@@ -176,6 +176,7 @@ export const getOccupancyReport = async (orgId, dateFrom, dateTo) => {
     date_to:      dateTo,
     summary: {
       total_rooms:       totalRooms || 0,
+      nights,
       total_room_nights: totalRoomNights,
       occupied_nights:   occupiedNights,
       occupancy_rate:    totalRoomNights > 0

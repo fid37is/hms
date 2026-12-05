@@ -7,6 +7,7 @@
   import { randomUUID }           from 'crypto';
   import { calcDiscount, discountLabel, priceStay, stayDiscount, resolveRatePlan } from './pricingService.js';
   import { recalcFolioTotals as recalcAndSyncFolio, resolveReceivedAt } from './folioService.js';
+  import { ensureCleaningTask } from './housekeepingService.js';
 
   const getNightCount = (checkIn, checkOut) =>
     Math.ceil((new Date(checkOut) - new Date(checkIn)) / (1000 * 60 * 60 * 24));
@@ -585,9 +586,12 @@
 
     if (error) throw new AppError('Failed to process check-out.', 500);
 
-    if (reservation.rooms?.id)
+    // The vacated room becomes dirty and lands on the Housekeeping page as a check-out clean
+    if (reservation.rooms?.id) {
       await supabase.from('rooms').update({ status: ROOM_STATUS.DIRTY })
         .eq('org_id', orgId).eq('id', reservation.rooms.id);
+      await ensureCleaningTask(orgId, reservation.rooms.id, { taskType: 'checkout_clean', notes: 'Guest checked out' });
+    }
 
     if (folio && balanceDue === 0)
       await supabase.from('folios')
@@ -708,6 +712,8 @@
       if (oldRoom?.id) {
         await supabase.from('rooms').update({ status: old_room_status })
           .eq('org_id', orgId).eq('id', oldRoom.id);
+        if (old_room_status === ROOM_STATUS.DIRTY)
+          await ensureCleaningTask(orgId, oldRoom.id, { taskType: 'checkout_clean', notes: `Guest moved to Room ${newRoom.number}` });
       }
 
       // Keep the folio's room-charge description accurate

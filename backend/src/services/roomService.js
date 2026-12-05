@@ -3,6 +3,7 @@
 import { supabase }    from '../config/supabase.js';
 import { AppError }    from '../middleware/errorHandler.js';
 import { ROOM_STATUS } from '../config/constants.js';
+import { ensureCleaningTask } from './housekeepingService.js';
 
 // ─── Room Types ───────────────────────────────────────────
 
@@ -357,17 +358,10 @@ export const updateRoomStatus = async (orgId, id, status, notes = null) => {
 
   // The Housekeeping page lists tasks, not room statuses: a room that turns dirty needs a cleaning task
   if (status === ROOM_STATUS.DIRTY && room.status !== ROOM_STATUS.DIRTY) {
-    const { data: openTask } = await supabase
-      .from('housekeeping_tasks').select('id')
-      .eq('org_id', orgId).eq('room_id', id).in('status', ['pending', 'in_progress']).limit(1);
-    if (!openTask?.length) {
-      const { error: hkErr } = await supabase.from('housekeeping_tasks').insert({
-        org_id: orgId, room_id: id, task_type: 'deep_clean', priority: 'normal', status: 'pending',
-        assigned_to: null, assigned_by: null,
-        notes: ['out_of_order', 'maintenance'].includes(room.status) ? 'Clean after returning to service' : 'Room marked dirty',
-      });
-      if (hkErr) console.error('[rooms] could not create cleaning task:', hkErr.message);
-    }
+    await ensureCleaningTask(orgId, id, {
+      taskType: 'deep_clean',
+      notes: ['out_of_order', 'maintenance'].includes(room.status) ? 'Clean after returning to service' : 'Room marked dirty',
+    });
   }
   return data;
 };

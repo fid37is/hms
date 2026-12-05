@@ -38,7 +38,17 @@ export const generateStayoverTasks = async () => {
     )];
     if (!roomIds.length) continue;
 
-    const rows = roomIds.map(room_id => ({
+    // One open cleaning task per room: if yesterday's clean (or any other task) is still open,
+    // don't stack today's on top of it.
+    const { data: openTasks, error: openErr } = await supabase
+      .from('housekeeping_tasks').select('room_id')
+      .eq('org_id', orgId).in('room_id', roomIds).in('status', ['pending', 'in_progress', 'done']);
+    if (openErr) { console.error(`[housekeeping] open-task check failed for org ${orgId}:`, openErr.message); continue; }
+    const busy  = new Set((openTasks || []).map(t => t.room_id));
+    const dueIds = roomIds.filter(id => !busy.has(id));
+    if (!dueIds.length) continue;
+
+    const rows = dueIds.map(room_id => ({
       org_id: orgId, room_id, task_type: 'stayover_clean', priority: 'normal', status: 'pending',
       assigned_to: null, assigned_by: null, notes: `Daily clean — ${today}`, task_date: today,
     }));
@@ -50,6 +60,40 @@ export const generateStayoverTasks = async () => {
     created += (data || []).length;
   }
   return { created };
+};
+
+// A room that turns dirty must show up on the Housekeeping page, which lists tasks, not room statuses.
+// Adds a cleaning task unless the room already has one still open (pending, in progress, or done and
+// waiting for inspection). A pending daily 'stayover_clean' is turned into the check-out clean instead
+// of doubling up. Never throws: a failure here must not undo the check-out / status change that called it.
+export const ensureCleaningTask = async (orgId, roomId, { taskType = 'checkout_clean', priority = 'normal', notes = null } = {}) => {
+  if (!roomId) return null;
+  try {
+    const { data: open, error: openErr } = await supabase
+      .from('housekeeping_tasks').select('id, task_type, status')
+      .eq('org_id', orgId).eq('room_id', roomId).in('status', ['pending', 'in_progress', 'done']);
+    if (openErr) throw openErr;
+
+    if (open?.length) {
+      const daily = open.find(t => t.task_type === 'stayover_clean' && t.status === 'pending');
+      if (taskType === 'checkout_clean' && daily && open.length === 1) {
+        await supabase.from('housekeeping_tasks')
+          .update({ task_type: taskType, notes: notes || null })
+          .eq('org_id', orgId).eq('id', daily.id);
+      }
+      return null;
+    }
+
+    const { data, error } = await supabase.from('housekeeping_tasks').insert({
+      org_id: orgId, room_id: roomId, task_type: taskType, priority, status: 'pending',
+      assigned_to: null, assigned_by: null, notes,
+    }).select().single();
+    if (error) throw error;
+    return data;
+  } catch (err) {
+    console.error('[housekeeping] could not create cleaning task:', err.message);
+    return null;
+  }
 };
 
 export const getAllTasks = async (orgId, filters = {}, page = 1, limit = 20) => {
@@ -133,7 +177,7 @@ export const startTask = async (orgId, id) => {
   return data;
 };
 
-export const completeTask = async (orgId, id, notes) => {
+export const completeTask = async (orgId, id, completedBy, notes) => {
   const task = await getTaskById(orgId, id);
   if (task.status !== 'in_progress') throw new AppError(`Cannot complete task with status: ${task.status}.`, 409);
 

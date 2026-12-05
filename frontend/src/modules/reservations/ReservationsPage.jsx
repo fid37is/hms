@@ -168,7 +168,7 @@ export default function ReservationsPage() {
       case 'addguest': return <ReservationForm groupWith={panel.res} otherGuest onSuccess={onDone} onClose={closePanel} />;
       case 'group':    return <GroupStaysForm reservation={panel.res} onSuccess={onDone} onClose={closePanel} />;
       case 'discount':   return <DiscountForm reservation={panel.res} onSuccess={onDone} onClose={closePanel} />;
-      case 'changeroom': return <ChangeRoomForm reservation={panel.res} onSuccess={() => { onDone(); qc.invalidateQueries(['rooms']); qc.invalidateQueries(['rooms-available']); }} onClose={closePanel} />;
+      case 'changeroom': return <ChangeRoomForm reservation={panel.res} onSuccess={() => { onDone(); qc.invalidateQueries(['rooms']); qc.invalidateQueries(['rooms-available']); qc.invalidateQueries(['hk-tasks']); }} onClose={closePanel} />;
       default:         return null;
     }
   };

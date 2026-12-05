@@ -2,6 +2,7 @@
 
 import { supabase } from '../config/supabase.js';
 import { AppError } from '../middleware/errorHandler.js';
+import { ensureCleaningTask } from './housekeepingService.js';
 
 // ─── Work Orders ──────────────────────────────────────────
 
@@ -125,6 +126,8 @@ export const resolveWorkOrder = async (orgId, id, resolution, cost, roomStatusAf
     await supabase
       .from('rooms').update({ status: newStatus })
       .eq('org_id', orgId).eq('id', targetRoomId);
+    if (newStatus === 'dirty')
+      await ensureCleaningTask(orgId, targetRoomId, { taskType: 'deep_clean', notes: 'Clean after maintenance' });
   }
 
   return data;

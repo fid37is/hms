@@ -84,6 +84,8 @@ export default function CheckOutForm({ reservation: res, onSuccess, onExtend }) 
       const due = r?.data?.data?.balance_due || 0;
       toast.success(due > 0 ? `Guest checked out — ${formatCurrency(due)} still unsettled` : 'Guest checked out');
       qc.invalidateQueries(['folio-res', res.id]);
+      qc.invalidateQueries(['rooms']);
+      qc.invalidateQueries(['hk-tasks']); // the room is now dirty with a cleaning task
       onSuccess();
     },
     // For an open stay the server posts any outstanding nights before checking the balance — reload the folio
