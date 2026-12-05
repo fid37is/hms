@@ -17,12 +17,28 @@ export const INVENTORY_CATEGORIES = [
   { value: 'other',        label: 'Other'             },
 ];
 
+// Units for stock items: by weight/volume (kg, litres — decimals allowed) or by pack (bottles, crates, bags…)
+const UNITS = ['pieces', 'kg', 'litres', 'bottles', 'cans', 'crates', 'cartons', 'packs', 'bags', 'trays', 'boxes', 'rolls', 'sets', 'units'];
+
+// Starting points for the Sub-category field (it is free text — hotels can type their own).
+export const SUGGESTED_SUBCATEGORIES = {
+  food_beverage: ['Beverages', 'Soft Drinks', 'Alcohol', 'Dry Goods', 'Fresh Produce', 'Meat & Fish', 'Dairy', 'Spices & Condiments'],
+  linen:         ['Bed Linen', 'Towels', 'Curtains', 'Uniforms'],
+  toiletries:    ['Bath', 'Dental', 'Hair', 'Skin Care', 'Guest Amenities'],
+  cleaning:      ['Detergents', 'Disinfectants', 'Equipment', 'Consumables'],
+  maintenance:   ['Electrical', 'Plumbing', 'Tools', 'Paint', 'Spare Parts'],
+  office:        ['Stationery', 'Printing', 'Computer Accessories'],
+  electronics:   ['Appliances', 'Cables & Accessories'],
+  furniture:     ['Beds', 'Seating', 'Tables', 'Fittings'],
+};
+
 export default function ItemForm({ item, onSuccess, onClose }) {
   const isEdit = !!item;
 
   const [form, setForm] = useState(() => ({
     name:          item?.name          ?? '',
     category:      item?.category      ?? '',
+    subcategory:   item?.subcategory   ?? '',
     unit:          item?.unit          ?? 'pieces',
     current_stock: item?.current_stock != null ? String(item.current_stock) : '0',
     reorder_level: item?.reorder_level != null ? String(item.reorder_level) : '10',
@@ -44,6 +60,19 @@ export default function ItemForm({ item, onSuccess, onClose }) {
     return list.filter(s => s.category === form.category);
   }, [allSuppliers, form.category]);
 
+  // Sub-category suggestions: the usual ones for the category plus any already used by other items
+  const { data: allItems } = useQuery({
+    queryKey: ['inventory-items'],
+    queryFn:  () => invApi.getItems({ limit: 1000 }).then(r => r.data.data),
+  });
+  const subcategoryOptions = useMemo(() => {
+    const seen = new Map();
+    const add  = (v) => { const t = (v || '').trim(); if (t && !seen.has(t.toLowerCase())) seen.set(t.toLowerCase(), t); };
+    (allItems || []).filter(i => i.category === form.category).forEach(i => add(i.subcategory));
+    (SUGGESTED_SUBCATEGORIES[form.category] || []).forEach(add);
+    return [...seen.values()].sort((a, b) => a.localeCompare(b));
+  }, [allItems, form.category]);
+
   const noSuppliersInCategory = form.category && filteredSuppliers.length === 0;
 
   const save = useMutation({
@@ -56,6 +85,8 @@ export default function ItemForm({ item, onSuccess, onClose }) {
     const { name, value } = e.target;
     setForm(prev => {
       const next = { ...prev, [name]: value };
+      // A sub-category belongs to its category
+      if (name === 'category' && value !== prev.category) next.subcategory = '';
       // Clear supplier if it no longer belongs to the newly selected category
       if (name === 'category' && prev.supplier_id) {
         const currentSupplier = (allSuppliers || []).find(s => s.id === prev.supplier_id);
@@ -75,6 +106,7 @@ export default function ItemForm({ item, onSuccess, onClose }) {
       current_stock: Number(form.current_stock),
       reorder_level: Number(form.reorder_level),
       supplier_id:   form.supplier_id || null,
+      subcategory:   form.subcategory.trim() || null,
     });
   };
 
@@ -100,10 +132,20 @@ export default function ItemForm({ item, onSuccess, onClose }) {
         </div>
 
         <div className="form-group">
+          <label className="label" htmlFor="if-subcategory">Sub-category</label>
+          <input id="if-subcategory" name="subcategory" className="input" list="if-subcategory-list" maxLength={60}
+            placeholder={form.category ? 'e.g. ' + (subcategoryOptions[0] || 'Soft Drinks') : 'Pick a category first'}
+            disabled={!form.category} value={form.subcategory} onChange={handleChange} autoComplete="off" />
+          <datalist id="if-subcategory-list">
+            {subcategoryOptions.map(o => <option key={o} value={o} />)}
+          </datalist>
+        </div>
+
+        <div className="form-group">
           <label className="label" htmlFor="if-unit">Unit *</label>
           <select id="if-unit" name="unit" className="input"
             value={form.unit} onChange={handleChange}>
-            {['pieces','kg','litres','boxes','rolls','sets','units'].map(u => (
+            {[...new Set([...UNITS, form.unit])].map(u => (
               <option key={u} value={u}>{u}</option>
             ))}
           </select>
@@ -117,13 +159,13 @@ export default function ItemForm({ item, onSuccess, onClose }) {
 
         <div className="form-group">
           <label className="label" htmlFor="if-current_stock">Current Stock</label>
-          <input id="if-current_stock" name="current_stock" type="number" min="0" className="input"
+          <input id="if-current_stock" name="current_stock" type="number" min="0" step="any" className="input"
             value={form.current_stock} onChange={handleChange} />
         </div>
 
         <div className="form-group">
           <label className="label" htmlFor="if-reorder_level">Reorder Level</label>
-          <input id="if-reorder_level" name="reorder_level" type="number" min="0" className="input"
+          <input id="if-reorder_level" name="reorder_level" type="number" min="0" step="any" className="input"
             value={form.reorder_level} onChange={handleChange} />
         </div>
 

@@ -46,7 +46,7 @@ export const notify = async (app, { orgId, userId = null, type, title, body, lin
 };
 
 // ── Fetch for a user ─────────────────────────────────────────────────────────
-export const getNotifications = async (orgId, userId, { limit = 30, unreadOnly = false } = {}) => {
+export const getNotifications = async (orgId, userId, { limit = 30, unreadOnly = false, before = null } = {}) => {
   let query = supabase
     .from('notifications')
     .select('*')
@@ -56,6 +56,7 @@ export const getNotifications = async (orgId, userId, { limit = 30, unreadOnly =
     .limit(limit);
 
   if (unreadOnly) query = query.eq('read', false);
+  if (before)     query = query.lt('created_at', before);   // older than this one (paging)
 
   const { data, error } = await query;
   if (error) throw error;

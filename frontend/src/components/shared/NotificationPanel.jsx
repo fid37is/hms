@@ -1,27 +1,13 @@
 // src/components/shared/NotificationPanel.jsx
 import { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Bell, CheckCheck, Calendar, LogIn, LogOut, Wrench, Brush,
-         X, ChevronDown, ChevronUp, ArrowRight, Trash2 } from 'lucide-react';
+import { Bell, CheckCheck, X, ChevronDown, ChevronUp, ArrowRight, Trash2 } from 'lucide-react';
+import { typeMeta, timeAgo } from './notificationMeta';
 
-const TYPE_META = {
-  checkin:      { icon: LogIn,    color: 'var(--s-green-text)',  bg: 'var(--s-green-bg)',   label: 'Check-in' },
-  checkout:     { icon: LogOut,   color: 'var(--s-yellow-text)', bg: 'var(--s-yellow-bg)',  label: 'Check-out' },
-  reservation:  { icon: Calendar, color: 'var(--brand)',         bg: 'var(--brand-subtle)', label: 'Reservation' },
-  maintenance:  { icon: Wrench,   color: 'var(--s-red-text)',    bg: 'var(--s-red-bg)',     label: 'Maintenance' },
-  housekeeping: { icon: Brush,    color: 'var(--text-sub)',      bg: 'var(--bg-subtle)',    label: 'Housekeeping' },
-  fnb:          { icon: Bell,     color: 'var(--accent)',        bg: 'var(--brand-subtle)', label: 'F&B' },
-};
+// The popup is a quick look at the latest items; everything else lives on the Notifications page.
+const PANEL_LIMIT = 15;
 
-function timeAgo(iso) {
-  const diff = Math.floor((Date.now() - new Date(iso)) / 1000);
-  if (diff < 60)    return `${diff}s ago`;
-  if (diff < 3600)  return `${Math.floor(diff / 60)}m ago`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
-  return `${Math.floor(diff / 86400)}d ago`;
-}
-
-export default function NotificationPanel({ notifications, onMarkRead, onMarkAllRead, onDismiss, onClearRead, onClose }) {
+export default function NotificationPanel({ notifications, onMarkRead, onMarkAllRead, onDismiss, onClearRead, onViewAll, onClose }) {
   const navigate  = useNavigate();
   const panelRef  = useRef(null);
   const [expanded, setExpanded] = useState(null);
@@ -30,6 +16,7 @@ export default function NotificationPanel({ notifications, onMarkRead, onMarkAll
   const unread   = notifications.filter(n => !n.read).length;
   const hasRead  = notifications.some(n => n.read);
   const visible  = filter === 'unread' ? notifications.filter(n => !n.read) : notifications;
+  const shown    = visible.slice(0, PANEL_LIMIT);
 
   useEffect(() => {
     const h = e => { if (panelRef.current && !panelRef.current.contains(e.target)) onClose(); };
@@ -131,8 +118,8 @@ export default function NotificationPanel({ notifications, onMarkRead, onMarkAll
             </p>
           </div>
         ) : (
-          visible.map(n => {
-            const meta = TYPE_META[n.type] || TYPE_META.reservation;
+          shown.map(n => {
+            const meta = typeMeta(n.type);
             const Icon = meta.icon;
             const isExp = expanded === n.id;
 
@@ -232,6 +219,15 @@ export default function NotificationPanel({ notifications, onMarkRead, onMarkAll
           })
         )}
       </div>
+
+      {/* Footer — opens the full page */}
+      <button onClick={onViewAll}
+        className="w-full flex items-center justify-center gap-1.5 text-xs font-medium py-3 transition-colors"
+        style={{ borderTop: '1px solid var(--border-soft)', color: 'var(--brand)', backgroundColor: 'var(--bg-surface)' }}
+        onMouseEnter={e => e.currentTarget.style.backgroundColor = 'var(--brand-subtle)'}
+        onMouseLeave={e => e.currentTarget.style.backgroundColor = 'var(--bg-surface)'}>
+        View all notifications <ArrowRight size={12} />
+      </button>
     </div>
   );
 }

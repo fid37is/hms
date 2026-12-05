@@ -5,11 +5,11 @@ import { sendSuccess }   from '../utils/response.js';
 
 export const getNotifications = async (req, res, next) => {
   try {
-    const { unread_only, limit } = req.query;
+    const { unread_only, limit, before } = req.query;
     const data = await notifService.getNotifications(
       req.orgId,
       req.user.sub,
-      { unreadOnly: unread_only === 'true', limit: Number(limit || 30) }
+      { unreadOnly: unread_only === 'true', limit: Math.min(Number(limit || 30), 100), before: before || null }
     );
     return sendSuccess(res, data, 'Notifications retrieved.');
   } catch (err) { next(err); }

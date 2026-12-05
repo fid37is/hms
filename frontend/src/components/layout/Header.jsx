@@ -4,7 +4,7 @@ import { Bell, Sun, Moon, LogOut, ChevronDown, Menu } from 'lucide-react';
 import { useAuthStore }        from '../../store/authStore';
 import { useThemeStore }       from '../../store/themeStore';
 import { useUIStore }          from '../../store/uiStore';
-import { useNotifications }    from '../../hooks/useNotifications';
+import { useNotificationsContext } from '../../hooks/NotificationsProvider';
 import OrgSwitcher             from './OrgSwitcher';
 import NotificationPanel       from '../shared/NotificationPanel';
 import * as authApi            from '../../lib/api/authApi';
@@ -21,6 +21,7 @@ const TITLES = {
   '/maintenance':  'Maintenance',
   '/staff':        'Staff',
   '/reports':      'Reports',
+  '/notifications': 'Notifications',
   '/chat':         'Guest Chat',
   '/fnb':          'Food & Beverage',
   '/night-audit':  'Night Audit',
@@ -41,7 +42,7 @@ export default function Header() {
   const isAdmin                        = user?.role?.toLowerCase() === 'admin';
   const { mode, toggleTheme }          = useThemeStore();
   const { toggleSidebar }              = useUIStore();
-  const { notifications, unreadCount, markRead, markAllRead, dismiss, clearAll } = useNotifications();
+  const { notifications, unreadCount, markRead, markAllRead, dismiss, clearAll } = useNotificationsContext();
   const [menuOpen,  setMenuOpen]  = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const menuRef  = useRef();
@@ -115,6 +116,7 @@ export default function Header() {
               onMarkAllRead={markAllRead}
               onDismiss={dismiss}
               onClearRead={clearAll}
+              onViewAll={() => { setNotifOpen(false); navigate('/notifications'); }}
               onClose={() => setNotifOpen(false)}
             />
           )}

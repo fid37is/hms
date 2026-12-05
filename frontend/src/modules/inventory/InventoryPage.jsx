@@ -10,7 +10,7 @@ import StatusBadge      from '../../components/shared/StatusBadge';
 import ConfirmDialog    from '../../components/shared/ConfirmDialog';
 import LoadingSpinner   from '../../components/shared/LoadingSpinner';
 import EmptyState       from '../../components/shared/EmptyState';
-import ItemForm         from './components/ItemForm';
+import ItemForm, { INVENTORY_CATEGORIES } from './components/ItemForm';
 import MovementForm     from './components/MovementForm';
 import SupplierForm     from './components/Suppliers';
 import POForm           from './components/PurchaseOrders';
@@ -24,6 +24,20 @@ const CAT_LABELS = {
   food_beverage: 'F&B', maintenance: 'Maintenance', office: 'Office',
   electronics: 'Electronics', furniture: 'Furniture', other: 'Other',
 };
+const CATEGORY_NAME = Object.fromEntries(INVENTORY_CATEGORIES.map(c => [c.value, c.label]));
+const catName = (v) => CATEGORY_NAME[v] || v || '—';
+const subKey  = (v) => (v || '').trim().toLowerCase();
+
+// Stock level of an item, from its stock and reorder level
+const isOut = (i) => Number(i.current_stock) <= 0;
+const isLow = (i) => Number(i.current_stock) <= Number(i.reorder_level);   // includes out of stock
+const LEVELS = [
+  ['',     'All stock levels'],
+  ['low',  'Low stock (at or below reorder level)'],
+  ['out',  'Out of stock'],
+  ['ok',   'In stock (above reorder level)'],
+];
+
 const TERM_LABELS = {
   immediate: 'Immediate', net_7: 'Net 7d', net_14: 'Net 14d',
   net_30: 'Net 30d', net_60: 'Net 60d', prepaid: 'Prepaid',
@@ -44,7 +58,10 @@ export default function InventoryPage() {
   const [tab,          setTab]          = useState('Stock');
   const [panel,        setPanel]        = useState(null); // { type, data }
   const [search,       setSearch]       = useState('');
-  const [showLow,      setShowLow]      = useState(false);
+  const [category,     setCategory]     = useState('');
+  const [subcategory,   setSubcategory]   = useState('');   // '' | lower-cased sub-category | 'none'
+  const [level,        setLevel]        = useState('');   // '' | 'low' | 'out' | 'ok'
+  const [supplierId,   setSupplierId]   = useState('');   // '' | supplier id | 'none'
   const [poFilter,     setPoFilter]     = useState('');
   const [deleteTarget, setDeleteTarget] = useState(null);
 
@@ -57,10 +74,9 @@ export default function InventoryPage() {
 
   // ── Queries ───────────────────────────────────────────────────────────────
   const { data: stockData,     isLoading: stockLoading     } = useQuery({
-    queryKey: ['inventory-items', showLow],
-    queryFn:  () => showLow
-      ? invApi.getLowStock().then(r => r.data.data)
-      : invApi.getItems({}).then(r => r.data.data),
+    queryKey: ['inventory-items'],
+    // every item, so the filters work on the whole stock (the API pages at 20 by default)
+    queryFn:  () => invApi.getItems({ limit: 1000 }).then(r => r.data.data),
   });
 
   const { data: suppliersData, isLoading: suppliersLoading } = useQuery({
@@ -103,11 +119,29 @@ export default function InventoryPage() {
   });
 
   // ── Derived data ──────────────────────────────────────────────────────────
-  const items     = (stockData     || []).filter(r =>
-    !search ||
-    r.name?.toLowerCase().includes(search.toLowerCase()) ||
-    r.category?.toLowerCase().includes(search.toLowerCase())
+  const allItems  = stockData || [];
+  const q         = search.trim().toLowerCase();
+  const items     = allItems.filter(r =>
+    (!q || r.name?.toLowerCase().includes(q) || r.category?.toLowerCase().includes(q) || catName(r.category).toLowerCase().includes(q) || subKey(r.subcategory).includes(q)) &&
+    (!category || r.category === category) &&
+    (!subcategory || (subcategory === 'none' ? !subKey(r.subcategory) : subKey(r.subcategory) === subcategory)) &&
+    (!level || (level === 'low' ? isLow(r) : level === 'out' ? isOut(r) : !isLow(r))) &&
+    (!supplierId || (supplierId === 'none' ? !r.supplier_id : r.supplier_id === supplierId))
   );
+  // Sub-categories in use within the chosen category (the second level of the filter)
+  const subOptions = (() => {
+    if (!category) return { list: [], hasNone: false };
+    const inCat = allItems.filter(i => i.category === category);
+    const seen  = new Map();
+    inCat.forEach(i => { const k = subKey(i.subcategory); if (k && !seen.has(k)) seen.set(k, i.subcategory.trim()); });
+    return {
+      list:    [...seen.entries()].sort((a, b) => a[1].localeCompare(b[1])),
+      hasNone: inCat.some(i => !subKey(i.subcategory)),
+    };
+  })();
+
+  const filtersActive = !!(search || category || subcategory || level || supplierId);
+  const clearFilters  = () => { setSearch(''); setCategory(''); setSubcategory(''); setLevel(''); setSupplierId(''); };
   const suppliers = suppliersData  || [];
   const pos       = poData         || [];
 
@@ -147,7 +181,9 @@ export default function InventoryPage() {
       render: r => (
         <div>
           <p className="text-sm font-medium" style={{ color: 'var(--text-base)' }}>{r.name}</p>
-          <p className="text-xs" style={{ color: 'var(--text-muted)' }}>{r.category || '—'}</p>
+          <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+            {catName(r.category)}{r.subcategory ? ` › ${r.subcategory}` : ''}
+          </p>
         </div>
       ),
     },
@@ -285,15 +321,6 @@ export default function InventoryPage() {
             {/* Tab-specific action buttons */}
             {tab === 'Stock' && (
               <>
-                <button onClick={() => setShowLow(s => !s)}
-                  className="text-xs px-3 py-1.5 rounded-md transition-all flex items-center gap-1"
-                  style={{
-                    backgroundColor: showLow ? 'var(--s-red-bg)'  : 'var(--bg-surface)',
-                    color:           showLow ? 'var(--s-red-text)' : 'var(--text-muted)',
-                    border:          showLow ? 'none'              : '1px solid var(--border-base)',
-                  }}>
-                  <AlertTriangle size={12} /> Low Stock
-                </button>
                 {!panelOpen && (
                 <button onClick={() => openPanel('new-item')} className="btn-primary text-xs">
                   <Plus size={14} /> Add Item
@@ -313,13 +340,53 @@ export default function InventoryPage() {
             )}
           </div>
 
+          {/* Stock filters */}
+          {tab === 'Stock' && (
+            <div className="flex items-center gap-2 flex-wrap">
+              <select className="input text-sm" style={{ width: 'auto' }} aria-label="Filter by category"
+                value={category} onChange={e => { setCategory(e.target.value); setSubcategory(''); }}>
+                <option value="">All categories</option>
+                {INVENTORY_CATEGORIES.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
+              </select>
+              <select className="input text-sm" style={{ width: 'auto' }} aria-label="Filter by sub-category"
+                title={category ? undefined : 'Choose a category to filter by its sub-categories'}
+                disabled={!category || !subOptions.list.length}
+                value={subcategory} onChange={e => setSubcategory(e.target.value)}>
+                <option value="">All sub-categories</option>
+                {subOptions.list.map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+                {subOptions.list.length > 0 && subOptions.hasNone && <option value="none">No sub-category</option>}
+              </select>
+              <select className="input text-sm" style={{ width: 'auto' }} aria-label="Filter by stock level"
+                value={level} onChange={e => setLevel(e.target.value)}>
+                {LEVELS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              </select>
+              <select className="input text-sm" style={{ width: 'auto' }} aria-label="Filter by supplier"
+                value={supplierId} onChange={e => setSupplierId(e.target.value)}>
+                <option value="">All suppliers</option>
+                <option value="none">No supplier</option>
+                {suppliers.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+
+              <div style={{ flex: 1 }} />
+
+              {!stockLoading && (
+                <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                  {filtersActive ? `${items.length} of ${allItems.length} items` : `${allItems.length} items`}
+                </span>
+              )}
+              {filtersActive && (
+                <button onClick={clearFilters} className="btn-secondary text-xs px-3 py-1.5 whitespace-nowrap">Clear filters</button>
+              )}
+            </div>
+          )}
+
           {/* ── Tab content ── */}
           {tab === 'Stock' && (
             <DataTable
               columns={stockColumns}
               data={items}
               loading={stockLoading}
-              emptyTitle="No items found"
+              emptyTitle={filtersActive ? 'No items match these filters' : 'No items found'}
             />
           )}
 

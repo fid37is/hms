@@ -5,6 +5,7 @@ import BottomNav  from './BottomNav';
 import Header     from './Header';
 import { useUIStore }   from '../../store/uiStore';
 import TrialBanner     from '../shared/TrialBanner';
+import { NotificationsProvider } from '../../hooks/NotificationsProvider';
 
 export default function AppShell() {
   const { sidebarOpen, setSidebar } = useUIStore();
@@ -16,6 +17,7 @@ export default function AppShell() {
   }, [pathname]);
 
   return (
+    <NotificationsProvider>
     <div className="flex h-screen overflow-hidden" style={{ backgroundColor: 'var(--bg-page)' }}>
 
       {/* ── Desktop sidebar - participates in flex layout ── */}
@@ -56,5 +58,6 @@ export default function AppShell() {
       {/* ── Mobile bottom nav ── */}
       <BottomNav />
     </div>
+    </NotificationsProvider>
   );
 }

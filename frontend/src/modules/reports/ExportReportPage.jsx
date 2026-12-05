@@ -65,7 +65,7 @@ export default function ExportReportPage() {
     <div className="space-y-4">
       {/* Title + export buttons on one row */}
       <div className="flex items-center gap-3">
-        <button onClick={() => navigate('/reports')} className="btn-ghost px-2 py-1.5" style={{ color: 'var(--text-muted)' }} title="Back to reports">
+        <button onClick={() => navigate('/reports?tab=exports')} className="btn-ghost px-2 py-1.5" style={{ color: 'var(--text-muted)' }} title="Back to reports">
           <ArrowLeft size={16} />
         </button>
         <div className="flex-1 min-w-0">
@@ -132,16 +132,12 @@ export default function ExportReportPage() {
         <p className="text-sm" style={{ color: 'var(--s-red-text)' }}>{error?.response?.data?.message || 'Could not load this report'}</p>
       ) : (
         <div className="card overflow-hidden">
-          <div className="px-4 py-4 text-center" style={{ borderBottom: '1px solid var(--border-soft)' }}>
-            <p className="text-base font-bold tracking-wide" style={{ color: 'var(--text-base)' }}>{(data?.hotel || '').toUpperCase()}</p>
-            {(place || info.phone) && (
-              <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                {[place, info.phone && `Tel: ${info.phone}`].filter(Boolean).join('  ·  ')}
-              </p>
-            )}
-            <p className="text-xs font-semibold mt-1" style={{ color: 'var(--text-base)' }}>{data?.title}</p>
-            <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>{data?.subtitle || data?.periodLine}</p>
-          </div>
+          {/* Hotel name and address appear only on the printed and PDF documents, not on screen */}
+          {(data?.subtitle || data?.periodLine) && (
+            <div className="card-header">
+              <span className="text-xs" style={{ color: 'var(--text-muted)' }}>{data.subtitle || data.periodLine}</span>
+            </div>
+          )}
 
           <div className="overflow-x-auto">
             <table className="w-full">
