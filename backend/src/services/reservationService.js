@@ -6,7 +6,7 @@
   import { RESERVATION_STATUS, ROOM_STATUS } from '../config/constants.js';
   import { randomUUID }           from 'crypto';
   import { calcDiscount, discountLabel, priceStay, stayDiscount, resolveRatePlan } from './pricingService.js';
-  import { recalcFolioTotals as recalcAndSyncFolio } from './folioService.js';
+  import { recalcFolioTotals as recalcAndSyncFolio, resolveReceivedAt } from './folioService.js';
 
   const getNightCount = (checkIn, checkOut) =>
     Math.ceil((new Date(checkOut) - new Date(checkIn)) / (1000 * 60 * 60 * 24));
@@ -1404,7 +1404,8 @@
 
   // One payment for the whole group, shared out across the rooms' folios (earliest check-in first).
   // Rooms not yet checked in pay at their own check-in; pay_separately rooms are left out.
-  export const payGroup = async (orgId, id, { amount, method, notes }, receivedBy) => {
+  export const payGroup = async (orgId, id, { amount, method, notes, received_at }, receivedBy) => {
+    const receivedStamp = await resolveReceivedAt(orgId, received_at);
     const group = await getGroup(orgId, id);
     if (!group.group_id) throw new AppError('This reservation is not part of a group.', 409);
 
@@ -1423,7 +1424,7 @@
         const part = Math.min(remaining, m.folio.balance);
         const { data: pay, error } = await supabase.from('payments').insert({
           org_id: orgId, folio_id: m.folio.id, amount: part, method,
-          status: 'completed', received_by: receivedBy, received_at: new Date().toISOString(),
+          status: 'completed', received_by: receivedBy, received_at: receivedStamp, created_at: receivedStamp,
           notes: `Group payment${notes ? `: ${notes}` : ''} (${m.reservation_no})`,
         }).select().single();
         if (error) throw new AppError(`Failed to record payment: ${error.message}`, 500);

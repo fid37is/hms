@@ -12,7 +12,7 @@ import {
   createLeaveRequestSchema, reviewLeaveSchema,
 } from '../validators/staffValidator.js';
 import {
-  getAllDepartments, createDepartment, updateDepartment,
+  getAllDepartments, createDepartment, updateDepartment, deleteDepartment,
   getAllStaff, getStaffById, createStaff, updateStaff, deleteStaff,
   getStaffShifts, createShift, updateShift, clockIn, clockOut,
   getLeaveRequests, createLeaveRequest, reviewLeaveRequest,
@@ -28,6 +28,8 @@ router.post('/departments',
   requirePermission(PERMISSIONS.STAFF.UPDATE), validate(createDepartmentSchema), createDepartment);
 router.patch('/departments/:id',
   requirePermission(PERMISSIONS.STAFF.UPDATE), validate(updateDepartmentSchema), updateDepartment);
+router.delete('/departments/:id',
+  requirePermission(PERMISSIONS.STAFF.UPDATE), deleteDepartment);
 
 // ─── Staff ────────────────────────────────────────────────
 router.get('/',

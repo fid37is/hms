@@ -49,6 +49,7 @@ import HousekeepingPage  from './modules/housekeeping/HousekeepingPage';
 import InventoryPage     from './modules/inventory/InventoryPage';
 import MaintenancePage   from './modules/maintenance/MaintenancePage';
 import StaffPage         from './modules/staff/StaffPage';
+import DepartmentPage    from './modules/staff/DepartmentPage';
 import ReportsPage       from './modules/reports/ReportsPage';
 import ChatPage          from './modules/chat/ChatPage';
 import SettingsPage      from './modules/settings/SettingsPage';
@@ -141,6 +142,7 @@ export default function App() {
           <Route path="/inventory"    element={<InventoryPage />} />
           <Route path="/maintenance"  element={<MaintenancePage />} />
           <Route path="/staff"        element={<StaffPage />} />
+          <Route path="/staff/departments/:id" element={<DepartmentPage />} />
           <Route path="/reports"      element={<ReportsPage />} />
           <Route path="/chat"         element={<ChatPage />} />
           <Route path="/fnb"          element={<FnbPage />} />
